@@ -309,10 +309,19 @@ comes from public projects, read on 2026-11-28, and every item is **assumed**.
   switched noise cancelling off and reset settings on one Nova Elite. This
   project never sends it.
 
-What the program does with this: these models are ignored unless
-`experimental_devices` is turned on in the settings file. When it is, their
-wheel moves the Windows slider and nothing at all is sent to them. Writing
-their volume needs someone to check a command on the real device first.
+What the program does with this: unless `experimental_devices` is turned
+off in the settings file, these models are used like the Omni. Their wheel
+moves the Windows slider, and a volume command is sent to them:
+
+- assumed, never sent by this project to a real device: `01 25 XX` to the
+  Nova Elite, on the assumption that it shares the Omni's command;
+- assumed, never sent by this project to a real device: `06 21 00 XX` to the
+  Nova Pro Wireless and to the wired Nova Pro, the command GGWP documents
+  for `0x12E0`.
+
+Either report is padded with zeros to the output report length the device
+declares, and sent as a HID `SET_REPORT`, like for the Omni. Whether these
+devices accept that length, that transport and that value range is unknown.
 
 Sources: `github.com/Sapd/HeadsetControl`, `github.com/hughes/GGWP`,
 `github.com/Dymstro/nova-chatmix-linux`,

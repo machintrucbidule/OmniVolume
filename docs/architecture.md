@@ -77,7 +77,8 @@ engine has a deadline pending.
 
 ## Safety rules built into the code
 
-- Only models marked as verified in `devices` are ever written to.
+- Only the models listed in `devices` are ever written to, each with the
+  volume command of its family and nothing else.
 - The volume command cannot be encoded with a value outside the range.
 - `probe send` only sends reports from a fixed list in its source.
 - The program never reads or writes the registry and needs no elevation.

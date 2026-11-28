@@ -1,10 +1,12 @@
 //! The headsets the program knows about.
 //!
-//! Only a model whose behaviour was checked on real hardware is written to.
-//! The others are listed from public sources (see `docs/protocol.md`): they
-//! are reported to send the same wheel report, so the program can follow
-//! their wheel, but it never sends them anything, and it only looks at them
-//! at all when the user asks for experimental models.
+//! Only the Arctis Nova Pro Omni was checked on real hardware. The others
+//! are listed from public sources (see `docs/protocol.md`): their wheel
+//! report and their volume command are what those sources or the Omni's own
+//! protocol suggest, and nobody has confirmed them with this program. They
+//! are used unless the user turns experimental models off.
+
+use crate::protocol::VolumeCommand;
 
 /// USB vendor id of every model below.
 pub const VENDOR_ID: u16 = 0x1038;
@@ -14,7 +16,7 @@ pub enum Support {
     /// Reading the wheel and writing the volume were both checked on real
     /// hardware.
     Verified,
-    /// Known from public sources only. Wheel to Windows, nothing sent.
+    /// Known from public sources only; never tried with this program.
     Experimental,
 }
 
@@ -23,14 +25,8 @@ pub struct Model {
     pub product_id: u16,
     pub name: &'static str,
     pub support: Support,
-}
-
-impl Model {
-    /// Whether the volume may be written to this model.
-    #[must_use]
-    pub fn writable(&self) -> bool {
-        self.support == Support::Verified
-    }
+    /// How this model is told its volume.
+    pub command: VolumeCommand,
 }
 
 pub const MODELS: &[Model] = &[
@@ -38,41 +34,49 @@ pub const MODELS: &[Model] = &[
         product_id: 0x2290,
         name: "Arctis Nova Pro Omni",
         support: Support::Verified,
+        command: VolumeCommand::Omni,
     },
     Model {
         product_id: 0x2244,
         name: "Arctis Nova Elite",
         support: Support::Experimental,
+        command: VolumeCommand::Omni,
     },
     Model {
         product_id: 0x2270,
         name: "Arctis Nova Elite (Sage & Gold)",
         support: Support::Experimental,
+        command: VolumeCommand::Omni,
     },
     Model {
         product_id: 0x12E0,
         name: "Arctis Nova Pro Wireless",
         support: Support::Experimental,
+        command: VolumeCommand::NovaProWireless,
     },
     Model {
         product_id: 0x12E5,
         name: "Arctis Nova Pro Wireless X",
         support: Support::Experimental,
+        command: VolumeCommand::NovaProWireless,
     },
     Model {
         product_id: 0x225D,
         name: "Arctis Nova Pro Wireless X",
         support: Support::Experimental,
+        command: VolumeCommand::NovaProWireless,
     },
     Model {
         product_id: 0x12CB,
         name: "Arctis Nova Pro (GameDAC Gen 2)",
         support: Support::Experimental,
+        command: VolumeCommand::NovaProWireless,
     },
     Model {
         product_id: 0x12CD,
         name: "Arctis Nova Pro (GameDAC Gen 2)",
         support: Support::Experimental,
+        command: VolumeCommand::NovaProWireless,
     },
 ];
 
@@ -94,11 +98,11 @@ mod tests {
     fn the_checked_headset_is_always_used() {
         let omni = find(0x2290, false).expect("the Omni");
         assert_eq!(omni.support, Support::Verified);
-        assert!(omni.writable());
+        assert_eq!(omni.command, VolumeCommand::Omni);
     }
 
     #[test]
-    fn unchecked_models_need_to_be_asked_for() {
+    fn unchecked_models_can_be_turned_off() {
         for model in MODELS.iter().filter(|m| m.support == Support::Experimental) {
             assert_eq!(find(model.product_id, false), None, "{}", model.name);
             assert_eq!(find(model.product_id, true), Some(model), "{}", model.name);
@@ -106,15 +110,32 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_ever_written_to_an_unchecked_model() {
-        for model in MODELS {
-            assert_eq!(
-                model.writable(),
-                model.support == Support::Verified,
-                "{}",
-                model.name
-            );
+    fn only_one_model_is_marked_as_checked() {
+        // Marking a model as verified is a claim about real hardware.
+        let verified: Vec<_> = MODELS
+            .iter()
+            .filter(|model| model.support == Support::Verified)
+            .map(|model| model.product_id)
+            .collect();
+        assert_eq!(verified, [0x2290]);
+    }
+
+    #[test]
+    fn each_family_is_given_its_own_command() {
+        for (product_id, command) in [
+            (0x2290, VolumeCommand::Omni),
+            (0x2244, VolumeCommand::Omni),
+            (0x2270, VolumeCommand::Omni),
+            (0x12E0, VolumeCommand::NovaProWireless),
+            (0x12E5, VolumeCommand::NovaProWireless),
+            (0x225D, VolumeCommand::NovaProWireless),
+            (0x12CB, VolumeCommand::NovaProWireless),
+            (0x12CD, VolumeCommand::NovaProWireless),
+        ] {
+            let model = find(product_id, true).expect("a listed model");
+            assert_eq!(model.command, command, "{}", model.name);
         }
+        assert_eq!(MODELS.len(), 8);
     }
 
     #[test]

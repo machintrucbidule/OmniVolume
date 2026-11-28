@@ -78,9 +78,93 @@ pub fn encode_set_volume(raw: u8) -> Result<[u8; COMMAND_REPORT_LEN], VolumeOutO
     Ok(report)
 }
 
+/// The command a model takes to set its volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeCommand {
+    /// `01 25 XX`: confirmed on the Arctis Nova Pro Omni.
+    Omni,
+    /// `06 21 00 XX`: published for the Arctis Nova Pro Wireless by another
+    /// project, never sent by this one to a real device.
+    NovaProWireless,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EncodeError {
+    #[error(transparent)]
+    OutOfRange(#[from] VolumeOutOfRange),
+    #[error("an output report of {0} byte(s) cannot hold the volume command")]
+    ReportTooShort(usize),
+}
+
+/// Builds the output report that sets the hardware volume to `raw` on a
+/// model taking `command`, padded with zeros to `report_len`, the length the
+/// device declares for its output reports.
+///
+/// # Errors
+/// Refuses values outside the range the devices report, and a report length
+/// too short for the command, rather than sending something else.
+pub fn encode_volume(
+    command: VolumeCommand,
+    raw: u8,
+    report_len: usize,
+) -> Result<Vec<u8>, EncodeError> {
+    if raw > VOLUME_RAW_QUIETEST {
+        return Err(VolumeOutOfRange(raw).into());
+    }
+    let omni = [COMMAND_REPORT_ID, OPCODE_VOLUME, raw];
+    let nova_pro_wireless = [0x06, 0x21, 0x00, raw];
+    let bytes: &[u8] = match command {
+        VolumeCommand::Omni => &omni,
+        VolumeCommand::NovaProWireless => &nova_pro_wireless,
+    };
+    if report_len < bytes.len() {
+        return Err(EncodeError::ReportTooShort(report_len));
+    }
+    let mut report = vec![0u8; report_len];
+    report[..bytes.len()].copy_from_slice(bytes);
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_omni_command_is_the_one_confirmed_on_the_device_for_every_value() {
+        for raw in 0..=VOLUME_RAW_QUIETEST {
+            assert_eq!(
+                encode_volume(VolumeCommand::Omni, raw, COMMAND_REPORT_LEN).as_deref(),
+                Ok(&encode_set_volume(raw).unwrap()[..]),
+                "raw {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_nova_pro_wireless_command_has_the_published_layout() {
+        let report = encode_volume(VolumeCommand::NovaProWireless, 0x28, 31).unwrap();
+        assert_eq!(report[..4], [0x06, 0x21, 0x00, 0x28]);
+        assert!(report[4..].iter().all(|&b| b == 0));
+        assert_eq!(report.len(), 31);
+    }
+
+    #[test]
+    fn no_command_is_built_out_of_range_or_for_a_report_too_short() {
+        for command in [VolumeCommand::Omni, VolumeCommand::NovaProWireless] {
+            assert_eq!(
+                encode_volume(command, 0x39, 64),
+                Err(EncodeError::OutOfRange(VolumeOutOfRange(0x39))),
+                "{command:?}"
+            );
+            assert_eq!(
+                encode_volume(command, 0x10, 2),
+                Err(EncodeError::ReportTooShort(2)),
+                "{command:?}"
+            );
+            assert!(encode_volume(command, 0x00, 64).is_ok(), "{command:?}");
+            assert!(encode_volume(command, 0x38, 64).is_ok(), "{command:?}");
+        }
+    }
 
     #[test]
     fn set_volume_matches_the_layout_confirmed_on_the_device() {

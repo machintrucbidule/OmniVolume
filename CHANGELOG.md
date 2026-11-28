@@ -24,6 +24,6 @@ First version.
 - Settings file, size-bounded log file, start with Windows, single instance.
 - Update check at start and from the menu; a newer version is installed
   with one click, after its SHA-256 has been checked.
-- Table of known headsets. Models other than the Omni are off by default
-  and, when turned on, read-only.
+- Table of known headsets. Models other than the Omni were never tried on
+  real hardware; they are used by default and can be turned off.
 - `probe`, the read-only diagnostic tool used to work out the protocol.

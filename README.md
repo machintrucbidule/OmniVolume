@@ -25,13 +25,24 @@ of their owner. The protocol used was worked out by observation; see
 | Headset | Status |
 |---|---|
 | Arctis Nova Pro Omni (USB id `1038:2290`) | Checked on real hardware, both directions |
-| Arctis Nova Elite, Arctis Nova Pro Wireless, Arctis Nova Pro with GameDAC Gen 2 | Never tried. Off by default. See below |
+| Arctis Nova Elite, Arctis Nova Pro Wireless, Arctis Nova Pro with GameDAC Gen 2 | Never tried on real hardware. Used by default. See below |
 
-The other models are known from public projects only. With
-`experimental_devices = "on"` in the settings file, OmniVolume follows their
-wheel and moves the Windows slider, and **never sends them anything**: the
-Windows slider does not change their volume. If you own one and want to help
-get it supported properly, see [CONTRIBUTING.md](CONTRIBUTING.md).
+The other models are known from public projects only. OmniVolume uses them
+like the Omni: it reads their wheel, which those projects describe as the
+same report, and sends them a volume command that nobody has confirmed with
+this program:
+
+- Nova Elite: the Omni's own command, on the assumption that both speak the
+  same protocol;
+- Nova Pro Wireless and Nova Pro with GameDAC Gen 2: the command published
+  for the Nova Pro Wireless by another project.
+
+The menu then says "untested model". If it does not work on yours, or does
+something unexpected, please
+[open an issue](https://github.com/machintrucbidule/OmniVolume/issues): that
+is how these models get fixed. To keep OmniVolume away from them entirely,
+set `experimental_devices = "off"` in the settings file. See also
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Requirements
 

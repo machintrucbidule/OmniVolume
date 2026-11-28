@@ -111,14 +111,21 @@ By hand: both directions, and across a restart of SteelSeries GG.
 ## Devices
 
 **R15. Only known headsets are used; any other device of the vendor is left
-alone. Nothing is ever sent to a model that was not checked on real
-hardware.**
+alone. A volume command is only ever built for a value within the range, in
+the form belonging to the model's family, and never for a report too short
+to hold it. Models never checked on real hardware can be turned off.**
 Tests: `devices::other_devices_of_the_vendor_are_left_alone`,
-`devices::nothing_is_ever_written_to_an_unchecked_model`,
-`devices::unchecked_models_need_to_be_asked_for`,
+`devices::each_family_is_given_its_own_command`,
+`devices::unchecked_models_can_be_turned_off`,
+`devices::only_one_model_is_marked_as_checked`,
 `devices::the_checked_headset_is_always_used`,
-`devices::a_product_id_names_one_model_only`.
-Not verified: anything about the experimental models, for lack of hardware.
+`devices::a_product_id_names_one_model_only`,
+`protocol::the_omni_command_is_the_one_confirmed_on_the_device_for_every_value`,
+`protocol::the_nova_pro_wireless_command_has_the_published_layout`,
+`protocol::no_command_is_built_out_of_range_or_for_a_report_too_short`.
+Not verified: anything about the models other than the Omni, for lack of
+hardware. What is sent to them comes from public sources or from the
+assumption that they behave like the Omni; nobody has confirmed it.
 
 **R16. A lost headset is looked for again, with a growing delay, and a
 failed write counts as a loss.**

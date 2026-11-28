@@ -11,13 +11,15 @@ rules, most of them about not harming anyone's headset.
   guessing of opcodes, nothing that touches firmware, pairing or reset.
   One report published elsewhere is known to have reset a headset's
   settings; see the warning in [docs/protocol.md](docs/protocol.md).
-- A model is only written to once someone has checked the exact command on
-  the real device, starting at a low volume with the headset off the ears.
+- Models other than the Omni are sent a volume command taken from public
+  sources, or assumed from the Omni, and are marked as untested in the
+  program. Nothing else is ever sent to them. A model is marked as verified
+  only once someone has checked reading and writing on the real device.
 
 ## Getting another headset supported
 
-If you own a model listed as experimental, the most useful thing is
-evidence, not code:
+If you own a model marked as untested, tell us whether it works. Either
+way, the most useful thing is evidence:
 
 1. `probe hid list --fields` shows the HID interfaces of the device.
 2. `probe monitor` logs every input report with a timestamp while you turn
@@ -25,9 +27,9 @@ evidence, not code:
 3. Open an issue with those two outputs. Remove serial numbers and device
    instance paths first: they identify your unit.
 
-Reading the wheel can be confirmed that way. Writing the volume needs a
-capture of the vendor software's own traffic, or a careful single test; say
-so in the issue and we will go through it together.
+Reading the wheel can be confirmed that way. For writing, say whether the
+headset's volume follows the Windows slider; `OmniVolume.exe --console`
+prints each command as it is sent, and the log file records failures.
 
 ## Development
 

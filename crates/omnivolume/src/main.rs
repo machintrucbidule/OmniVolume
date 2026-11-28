@@ -27,7 +27,7 @@ use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
 use omnivolume_core::devices::{self, Model, Support};
 use omnivolume_core::logfile::RotatingLog;
 use omnivolume_core::mapping::{self, Curve, Grid};
-use omnivolume_core::protocol::{self, InputEvent};
+use omnivolume_core::protocol::{self, InputEvent, VolumeCommand};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
 use omnivolume_core::update::Version;
@@ -124,6 +124,8 @@ enum Message {
     Connected {
         model: &'static Model,
         command_path: String,
+        /// Length the device declares for its output reports.
+        report_len: usize,
     },
     Lost(String),
 }
@@ -137,15 +139,21 @@ impl Clock for MonotonicClock {
     }
 }
 
-/// The device's volume; `None` in dry-run mode, where nothing is sent.
-struct DeviceVolume(Option<Writer>);
+/// The device's volume. `writer` is `None` in dry-run mode, where nothing
+/// is sent.
+struct DeviceVolume {
+    writer: Option<Writer>,
+    command: VolumeCommand,
+    report_len: usize,
+}
 
 impl Hardware for DeviceVolume {
     type Error = String;
 
     fn set_volume(&mut self, raw: u8) -> Result<(), String> {
-        let report = protocol::encode_set_volume(raw).map_err(|err| err.to_string())?;
-        match &self.0 {
+        let report = protocol::encode_volume(self.command, raw, self.report_len)
+            .map_err(|err| err.to_string())?;
+        match &self.writer {
             Some(writer) => writer.send(&report).map_err(|err| err.to_string()),
             None => Ok(()),
         }
@@ -201,10 +209,18 @@ impl WindowsVolume for Slider {
     }
 }
 
-/// Looks for a known headset, opens its event collection for reading and
-/// returns it with the model and the path of the command collection.
+/// A known headset, found and opened for reading its wheel.
+struct Found {
+    reader: Reader,
+    model: &'static Model,
+    command_path: String,
+    /// Length the device declares for its output reports.
+    report_len: usize,
+}
+
+/// Looks for a known headset and opens its event collection for reading.
 /// Any other device, of the same brand or not, is left alone.
-fn connect(experimental: bool) -> Result<(Reader, &'static Model, String), String> {
+fn connect(experimental: bool) -> Result<Found, String> {
     let mut found = None;
     let mut command_path = None;
     let mut events = None;
@@ -222,18 +238,25 @@ fn connect(experimental: bool) -> Result<(Reader, &'static Model, String), Strin
         }
         let Ok(caps) = info.caps else { continue };
         match caps.usage_page {
-            COMMAND_USAGE_PAGE => command_path = Some(interface.path),
+            COMMAND_USAGE_PAGE => {
+                command_path = Some((interface.path, usize::from(caps.output_report_len)));
+            }
             EVENT_USAGE_PAGE => events = Some((interface.path, caps.input_report_len)),
             _ => {}
         }
     }
-    let (Some(model), Some(command_path), Some((event_path, input_report_len))) =
+    let (Some(model), Some((command_path, report_len)), Some((event_path, input_report_len))) =
         (found, command_path, events)
     else {
         return Err("device not found".to_owned());
     };
     let reader = Reader::open(&event_path, input_report_len).map_err(|err| err.to_string())?;
-    Ok((reader, model, command_path))
+    Ok(Found {
+        reader,
+        model,
+        command_path,
+        report_len,
+    })
 }
 
 /// Forwards wheel movements until the device stops answering. Returns the
@@ -263,11 +286,17 @@ fn device_thread(tx: &Sender<Message>, clock: MonotonicClock, experimental: bool
             thread::sleep(Duration::from_millis(wait));
         }
         match connect(experimental) {
-            Ok((reader, model, command_path)) => {
+            Ok(Found {
+                reader,
+                model,
+                command_path,
+                report_len,
+            }) => {
                 reconnect.opened();
                 let connected = Message::Connected {
                     model,
                     command_path,
+                    report_len,
                 };
                 if tx.send(connected).is_err() {
                     return;
@@ -588,7 +617,7 @@ fn run(
 
     let experimental = config.experimental_devices;
     if experimental {
-        say!("experimental headsets: on (wheel only, nothing is sent to them)");
+        say!("untested headset models: used");
     }
     thread::spawn(move || device_thread(&device_tx, clock, experimental));
 
@@ -764,11 +793,10 @@ fn run(
             Message::Connected {
                 model,
                 command_path,
+                report_len,
             } => {
                 notable = true;
-                // Nothing is ever sent to a model that was not checked on
-                // real hardware.
-                let writer = if dry_run || !model.writable() {
+                let writer = if dry_run {
                     None
                 } else {
                     match Writer::open(&command_path) {
@@ -788,7 +816,7 @@ fn run(
                 };
                 device = match model.support {
                     Support::Verified => "Headset connected",
-                    Support::Experimental => "Headset connected (experimental, wheel only)",
+                    Support::Experimental => "Headset connected (untested model)",
                 };
                 status.set(&status_text(
                     device,
@@ -798,7 +826,11 @@ fn run(
                 ));
                 (
                     format!("device connected: {}", model.name),
-                    controller.device_connected(DeviceVolume(writer)),
+                    controller.device_connected(DeviceVolume {
+                        writer,
+                        command: model.command,
+                        report_len,
+                    }),
                 )
             }
             Message::Lost(reason) => {

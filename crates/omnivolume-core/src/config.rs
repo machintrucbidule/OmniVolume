@@ -22,8 +22,7 @@ const ON: &str = "on";
 pub struct Config {
     pub slider_grid: Grid,
     pub volume_curve: Curve,
-    /// Also follow the wheel of models that were never checked on real
-    /// hardware. Nothing is ever sent to those.
+    /// Also use the models that were never checked on real hardware.
     pub experimental_devices: bool,
     /// Look for a newer release when the program starts.
     pub check_updates: bool,
@@ -34,7 +33,7 @@ impl Default for Config {
         Self {
             slider_grid: Grid::default(),
             volume_curve: Curve::default(),
-            experimental_devices: false,
+            experimental_devices: true,
             check_updates: true,
         }
     }
@@ -211,10 +210,9 @@ pub fn render(config: &Config) -> String {
          \n\
          # Headsets other than the Arctis Nova Pro Omni (Nova Elite, Nova Pro\n\
          # Wireless, Nova Pro with GameDAC Gen 2) were never tried on real\n\
-         # hardware.\n\
-         #   \"{OFF}\": they are ignored.\n\
-         #   \"{ON}\":  their wheel moves the Windows slider. Nothing is sent to\n\
-         #          them, so the slider does not change their volume.\n\
+         # hardware: what is sent to them comes from public sources.\n\
+         #   \"{ON}\":  they are used like the Omni.\n\
+         #   \"{OFF}\": they are ignored, and nothing is sent to them.\n\
          {EXPERIMENTAL_DEVICES} = \"{experimental}\"\n\
          \n\
          # Look for a newer version on GitHub each time OmniVolume starts.\n\
@@ -253,7 +251,7 @@ mod tests {
         assert_eq!(parse(""), Ok(Config::default()));
         assert_eq!(Config::default().slider_grid, Grid::Windows);
         assert_eq!(Config::default().volume_curve, Curve::Linear);
-        assert!(!Config::default().experimental_devices);
+        assert!(Config::default().experimental_devices);
         assert!(Config::default().check_updates);
         // A file written before a setting existed keeps working.
         assert_eq!(
@@ -261,7 +259,7 @@ mod tests {
             Ok(Config {
                 slider_grid: Grid::Headset,
                 volume_curve: Curve::Linear,
-                experimental_devices: false,
+                experimental_devices: true,
                 check_updates: true,
             })
         );
@@ -276,7 +274,7 @@ mod tests {
             Ok(Config {
                 slider_grid: Grid::Headset,
                 volume_curve: Curve::Linear,
-                experimental_devices: false,
+                experimental_devices: true,
                 check_updates: true,
             })
         );
