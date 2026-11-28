@@ -9,6 +9,7 @@ pub mod hid;
 pub mod hid_out;
 pub mod instance;
 pub mod keys;
+pub mod localtime;
 pub mod output_watch;
 pub mod startup;
 pub mod tray;

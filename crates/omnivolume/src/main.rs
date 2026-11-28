@@ -15,12 +15,14 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use omnivolume_core::config::{self, Config};
 use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
+use omnivolume_core::logfile::RotatingLog;
 use omnivolume_core::mapping::{self, Grid};
 use omnivolume_core::protocol::{self, InputEvent};
 use omnivolume_core::reconnect::Reconnect;
@@ -31,6 +33,7 @@ use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
 use omnivolume_win::instance::SingleInstance;
 use omnivolume_win::keys::{self, VolumeKey};
+use omnivolume_win::localtime;
 use omnivolume_win::output_watch::OutputWatch;
 use omnivolume_win::startup;
 use omnivolume_win::tray::{MenuItem, Status, Tray};
@@ -44,6 +47,37 @@ const MENU_GRID_WINDOWS: u16 = 1;
 const MENU_GRID_HEADSET: u16 = 2;
 const MENU_OPEN_SETTINGS: u16 = 3;
 const MENU_START_WITH_WINDOWS: u16 = 4;
+const MENU_OPEN_LOG: u16 = 5;
+
+/// Each of the two log files stops growing at this size.
+const LOG_MAX_BYTES: u64 = 256 * 1024;
+
+/// The log file; unset in dry-run mode, where nothing is written.
+static JOURNAL: OnceLock<RotatingLog> = OnceLock::new();
+
+/// Adds a dated line to the log file. A log that cannot be written is not
+/// worth stopping for.
+fn journal(text: &str) {
+    if let Some(log) = JOURNAL.get() {
+        let _ = log.append(&format!("{} {text}", localtime::now_text()));
+    }
+}
+
+/// Prints a line and adds it to the log file: for what is worth finding
+/// later, not for every volume step.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        println!("{text}");
+        journal(&text);
+    }};
+}
+
+/// `%LOCALAPPDATA%\OmniVolume\OmniVolume.log`, when the variable is set.
+fn log_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(PathBuf::from(base).join(APP_NAME).join("OmniVolume.log"))
+}
 
 const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
@@ -325,6 +359,7 @@ fn menu_items(grid: Grid) -> Vec<MenuItem> {
             startup::is_enabled(APP_NAME),
         ),
         item(MENU_OPEN_SETTINGS, "Open settings file", false),
+        item(MENU_OPEN_LOG, "Open log file", false),
     ]
 }
 
@@ -387,7 +422,7 @@ fn attach(generation: u32, tx: &Sender<Message>) -> Output {
     let watcher = match watcher {
         Ok(watcher) => watcher,
         Err(err) => {
-            println!("no default output: {err}");
+            say!("no default output: {err}");
             return none("none".to_owned());
         }
     };
@@ -405,7 +440,7 @@ fn attach(generation: u32, tx: &Sender<Message>) -> Output {
             scalar: Some(scalar),
         },
         Err(err) => {
-            println!("output volume not readable: {err}");
+            say!("output volume not readable: {err}");
             none(format!("{short} (not readable)"))
         }
     }
@@ -443,7 +478,7 @@ fn run(
         let _ = changed.send(Message::OutputChanged);
     });
     if let Err(err) = &output_watch {
-        println!("output changes will not be noticed: {err}");
+        say!("output changes will not be noticed: {err}");
     }
 
     let mut device = "Headset not found";
@@ -453,10 +488,10 @@ fn run(
         &output,
         config_problem.as_ref(),
     ));
-    println!("output: {output}");
-    println!("slider grid: {grid:?}");
+    say!("output: {output}");
+    say!("slider grid: {grid:?}");
     if let Some(problem) = &config_problem {
-        println!("settings ignored, defaults used: {problem}");
+        say!("settings ignored, defaults used: {problem}");
     }
     if let Some(scalar) = scalar {
         println!(
@@ -494,12 +529,22 @@ fn run(
             }
             Next::Closed => break,
         };
+        // Whether this goes to the log file too. Volume steps do not.
+        let mut notable = false;
         let (what, outcome) = match message {
             Message::Menu(MENU_OPEN_SETTINGS) => {
                 if let Some(path) = config_path()
                     && let Err(err) = std::process::Command::new("notepad.exe").arg(path).spawn()
                 {
-                    println!("settings file not opened: {err}");
+                    say!("settings file not opened: {err}");
+                }
+                continue;
+            }
+            Message::Menu(MENU_OPEN_LOG) => {
+                if let Some(path) = log_path()
+                    && let Err(err) = std::process::Command::new("notepad.exe").arg(path).spawn()
+                {
+                    say!("log file not opened: {err}");
                 }
                 continue;
             }
@@ -511,9 +556,9 @@ fn run(
                         if on { "on" } else { "off" }
                     );
                 } else if let Err(err) = set_start_with_windows(on) {
-                    println!("start with Windows not changed: {err}");
+                    say!("start with Windows not changed: {err}");
                 } else {
-                    println!("start with Windows: {}", if on { "on" } else { "off" });
+                    say!("start with Windows: {}", if on { "on" } else { "off" });
                 }
                 status.set_items(menu_items(grid));
                 continue;
@@ -535,10 +580,11 @@ fn run(
                     &output,
                     config_problem.as_ref(),
                 ));
-                println!("slider grid: {grid:?}");
+                say!("slider grid: {grid:?}");
                 continue;
             }
             Message::OutputChanged => {
+                notable = true;
                 generation = generation.wrapping_add(1);
                 // The previous output is let go of before the new one is
                 // looked at.
@@ -569,13 +615,14 @@ fn run(
             ),
             Message::Wheel(raw) => (format!("wheel {raw}"), controller.wheel(raw)),
             Message::Connected { command_path } => {
+                notable = true;
                 let writer = if dry_run {
                     None
                 } else {
                     match Writer::open(&command_path) {
                         Ok(writer) => Some(writer),
                         Err(err) => {
-                            println!("device found but not writable: {err}");
+                            say!("device found but not writable: {err}");
                             device = "Headset not writable";
                             status.set(&status_text(
                                 device,
@@ -600,6 +647,7 @@ fn run(
                 )
             }
             Message::Lost(reason) => {
+                notable = true;
                 device = "Headset not found";
                 status.set(&status_text(
                     device,
@@ -611,9 +659,17 @@ fn run(
             }
         };
         let stamp = clock.0.elapsed().as_secs_f64();
-        match describe(&outcome, dry_run) {
-            Some(action) => println!("[{stamp:9.3}] {what} -> {action}"),
-            None => println!("[{stamp:9.3}] {what}"),
+        notable |= matches!(
+            outcome,
+            Outcome::WindowsFailed(_) | Outcome::HardwareFailed(_)
+        );
+        let line = match describe(&outcome, dry_run) {
+            Some(action) => format!("{what} -> {action}"),
+            None => what,
+        };
+        println!("[{stamp:9.3}] {line}");
+        if notable {
+            journal(&line);
         }
     }
     Ok(())
@@ -649,6 +705,12 @@ fn main() -> ExitCode {
         Some(claim)
     };
 
+    if !dry_run && let Some(path) = log_path() {
+        // Set once, here, before any other thread exists.
+        let _ = JOURNAL.set(RotatingLog::new(path, LOG_MAX_BYTES));
+    }
+    say!("{APP_NAME} {} started", env!("CARGO_PKG_VERSION"));
+
     let (tx, rx) = mpsc::channel();
     let menu = tx.clone();
     let on_command = move |id| {
@@ -666,13 +728,11 @@ fn main() -> ExitCode {
         // The sync loop only returns on a failure; the icon stays, so that
         // the reason can be read from it.
         if let Err(err) = run(dry_run, &status, tx, &rx) {
-            eprintln!("error: {err}");
-            status.set(&format!(
-                "Stopped
-{err}"
-            ));
+            say!("stopped: {err}");
+            status.set(&format!("Stopped\n{err}"));
         }
     });
     tray.run();
+    say!("{APP_NAME} quit from its menu");
     ExitCode::SUCCESS
 }
