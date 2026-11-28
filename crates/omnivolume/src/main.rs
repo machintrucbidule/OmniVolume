@@ -29,7 +29,9 @@ use omnivolume_win::audio_watch::Watcher;
 use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
+use omnivolume_win::instance::SingleInstance;
 use omnivolume_win::keys::{self, VolumeKey};
+use omnivolume_win::startup;
 use omnivolume_win::tray::{MenuItem, Status, Tray};
 
 const APP_NAME: &str = "OmniVolume";
@@ -40,6 +42,7 @@ const ICON_RESOURCE: u16 = 1;
 const MENU_GRID_WINDOWS: u16 = 1;
 const MENU_GRID_HEADSET: u16 = 2;
 const MENU_OPEN_SETTINGS: u16 = 3;
+const MENU_START_WITH_WINDOWS: u16 = 4;
 
 const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
@@ -286,6 +289,16 @@ fn save_config(config: &Config) -> Option<String> {
         .map(|err| format!("config.toml not saved: {err}"))
 }
 
+/// Turns "start with Windows" on or off. Returns the reason on failure.
+fn set_start_with_windows(on: bool) -> Result<(), String> {
+    if on {
+        let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+        startup::enable(APP_NAME, &exe).map_err(|err| err.to_string())
+    } else {
+        startup::disable(APP_NAME).map_err(|err| err.to_string())
+    }
+}
+
 fn menu_items(grid: Grid) -> Vec<MenuItem> {
     let item = |id, label: &str, checked| MenuItem {
         id,
@@ -302,6 +315,11 @@ fn menu_items(grid: Grid) -> Vec<MenuItem> {
             MENU_GRID_HEADSET,
             "Slider on headset levels",
             grid == Grid::Headset,
+        ),
+        item(
+            MENU_START_WITH_WINDOWS,
+            "Start with Windows",
+            startup::is_enabled(APP_NAME),
         ),
         item(MENU_OPEN_SETTINGS, "Open settings file", false),
     ]
@@ -407,6 +425,21 @@ fn run(
                 }
                 continue;
             }
+            Message::Menu(MENU_START_WITH_WINDOWS) => {
+                let on = !startup::is_enabled(APP_NAME);
+                if dry_run {
+                    println!(
+                        "would turn start with Windows {}",
+                        if on { "on" } else { "off" }
+                    );
+                } else if let Err(err) = set_start_with_windows(on) {
+                    println!("start with Windows not changed: {err}");
+                } else {
+                    println!("start with Windows: {}", if on { "on" } else { "off" });
+                }
+                status.set_items(menu_items(grid));
+                continue;
+            }
             Message::Menu(command) => {
                 grid = match command {
                     MENU_GRID_WINDOWS => Grid::Windows,
@@ -484,6 +517,18 @@ fn main() -> ExitCode {
     if to_console {
         console::attach_parent();
     }
+
+    // Two copies would both write to the headset and to the slider. A
+    // dry run changes nothing, so it may run next to the real one.
+    let _instance = if dry_run {
+        None
+    } else {
+        let Some(claim) = SingleInstance::claim(APP_NAME) else {
+            eprintln!("{APP_NAME} is already running");
+            return ExitCode::SUCCESS;
+        };
+        Some(claim)
+    };
 
     let (tx, rx) = mpsc::channel();
     let menu = tx.clone();

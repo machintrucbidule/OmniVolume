@@ -7,5 +7,7 @@ pub mod audio_watch;
 pub mod console;
 pub mod hid;
 pub mod hid_out;
+pub mod instance;
 pub mod keys;
+pub mod startup;
 pub mod tray;
