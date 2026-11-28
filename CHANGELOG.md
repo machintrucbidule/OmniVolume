@@ -7,6 +7,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+## [0.1.1]
+
 ### Changed
 
 - A missing headset is no longer looked for periodically: the program
