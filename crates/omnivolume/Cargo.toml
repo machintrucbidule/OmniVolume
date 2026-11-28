@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# The executable carries the project's display name.
+[[bin]]
+name = "OmniVolume"
+path = "src/main.rs"
+
 [dependencies]
 omnivolume-core = { path = "../omnivolume-core" }
 omnivolume-win = { path = "../omnivolume-win" }

@@ -1,10 +1,17 @@
-//! Proof of concept: keeps the Windows default output volume and the
-//! headset's hardware volume in step, in both directions.
+//! Keeps the Windows default output volume and the headset's hardware
+//! volume in step, in both directions.
 //!
-//! Thin wiring only. Three threads, all blocked while nothing happens:
-//! the device reader, the Windows notification thread (owned by the system)
-//! and this main loop, which waits on a channel fed by the other two.
+//! Thin wiring only. No window: the program lives in the notification area.
+//! Four threads, all blocked while nothing happens: the main thread serving
+//! the icon, the device reader, the Windows notification thread (owned by
+//! the system) and the sync loop, which waits on a channel fed by the last
+//! two.
 #![forbid(unsafe_code)]
+#![windows_subsystem = "windows"]
+#![allow(
+    non_snake_case,
+    reason = "the executable is named after the project, OmniVolume"
+)]
 
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Sender};
@@ -17,9 +24,13 @@ use omnivolume_core::protocol::{self, InputEvent};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
 use omnivolume_win::audio_watch::Watcher;
+use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
 use omnivolume_win::keys::{self, VolumeKey};
+use omnivolume_win::tray::{Status, Tray};
+
+const APP_NAME: &str = "OmniVolume";
 
 const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
@@ -30,7 +41,8 @@ const HOLD_MS: Millis = 250;
 const RETRY_SHORTEST_MS: Millis = 1_000;
 const RETRY_LONGEST_MS: Millis = 30_000;
 
-const USAGE: &str = "usage: omnivolume [--dry-run]
+const USAGE: &str = "usage: OmniVolume [--console | --dry-run]
+  --console     print what is done to the terminal the program was started from
   --dry-run     observe and print what would be done, change nothing";
 
 enum Message {
@@ -180,7 +192,7 @@ fn describe(outcome: &Outcome, dry_run: bool) -> Option<String> {
     }
 }
 
-fn run(dry_run: bool) -> Result<(), String> {
+fn run(dry_run: bool, status: &Status) -> Result<(), String> {
     let clock = MonotonicClock(Instant::now());
     let (tx, rx) = mpsc::channel();
 
@@ -195,10 +207,11 @@ fn run(dry_run: bool) -> Result<(), String> {
     .map_err(|err| err.to_string())?;
     let windows = watcher.scalar().map_err(|err| err.to_string())?;
 
-    println!(
-        "following: {}",
-        watcher.name().unwrap_or("<unnamed endpoint>")
-    );
+    let endpoint = watcher.name().unwrap_or("<unnamed endpoint>").to_owned();
+    let mode = if dry_run { " (dry run)" } else { "" };
+    let show = |device: &str| status.set(&format!("{endpoint}, {device}{mode}"));
+    show("headset not found");
+    println!("following: {endpoint}");
     println!(
         "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
         percent(windows)
@@ -235,16 +248,21 @@ fn run(dry_run: bool) -> Result<(), String> {
                         Ok(writer) => Some(writer),
                         Err(err) => {
                             println!("device found but not writable: {err}");
+                            show("headset not writable");
                             continue;
                         }
                     }
                 };
+                show("headset connected");
                 (
                     "device connected".to_owned(),
                     controller.device_connected(DeviceVolume(writer)),
                 )
             }
-            Message::Lost(reason) => (format!("device lost ({reason})"), controller.device_lost()),
+            Message::Lost(reason) => {
+                show("headset not found");
+                (format!("device lost ({reason})"), controller.device_lost())
+            }
         };
         let stamp = clock.0.elapsed().as_secs_f64();
         match describe(&outcome, dry_run) {
@@ -258,19 +276,36 @@ fn run(dry_run: bool) -> Result<(), String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let dry_run = match args.as_slice() {
-        [] => false,
-        ["--dry-run"] => true,
+    let (dry_run, to_console) = match args.as_slice() {
+        [] => (false, false),
+        ["--console"] => (false, true),
+        ["--dry-run"] => (true, true),
         _ => {
+            console::attach_parent();
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
-    match run(dry_run) {
-        Ok(()) => ExitCode::SUCCESS,
+    // Without a terminal, everything printed below goes nowhere.
+    if to_console {
+        console::attach_parent();
+    }
+
+    let (tray, status) = match Tray::new(APP_NAME, "starting") {
+        Ok(created) => created,
         Err(err) => {
             eprintln!("error: {err}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
         }
-    }
+    };
+    thread::spawn(move || {
+        // The sync loop only returns on a failure; the icon stays, so that
+        // the reason can be read from it.
+        if let Err(err) = run(dry_run, &status) {
+            eprintln!("error: {err}");
+            status.set(&format!("stopped: {err}"));
+        }
+    });
+    tray.run();
+    ExitCode::SUCCESS
 }

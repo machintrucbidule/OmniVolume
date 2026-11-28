@@ -4,6 +4,8 @@
 
 pub mod audio;
 pub mod audio_watch;
+pub mod console;
 pub mod hid;
 pub mod hid_out;
 pub mod keys;
+pub mod tray;
