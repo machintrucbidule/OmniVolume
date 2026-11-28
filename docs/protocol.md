@@ -279,3 +279,41 @@ The two sources disagree on the position of the value byte for opcode `25`.
   visible conflict (verified).
 - `01 21 00 XX` has not been tried on the Omni and is not needed.
 - Only these two reports have ever been sent to the device by this project.
+
+## Other models
+
+Nothing in this section was observed on real hardware by this project. It
+comes from public projects, read on 2026-11-28, and every item is **assumed**.
+
+| Model | Product id | Sources | Strength |
+|---|---|---|---|
+| Arctis Nova Elite | `0x2244` | Linux-Arctis-Manager, HeadsetControl issue 481 | two independent reports |
+| Arctis Nova Elite (Sage & Gold) | `0x2270` | one comment in HeadsetControl issue 481 | one unit |
+| Arctis Nova Pro Wireless | `0x12E0` | HeadsetControl, GGWP, nova-chatmix-linux, Linux-Arctis-Manager | code in four projects |
+| Arctis Nova Pro Wireless X | `0x12E5` | HeadsetControl, Linux-Arctis-Manager | code in two projects |
+| Arctis Nova Pro Wireless X | `0x225D` | Linux-Arctis-Manager | one project |
+| Arctis Nova Pro, GameDAC Gen 2 | `0x12CB`, `0x12CD` | Linux-Arctis-Manager | one project |
+
+- assumed: all of them report a wheel movement as `07 25 XX`, `XX` from
+  `0x00` (loudest) to `0x38` (quietest), like the Omni.
+- assumed: the Nova Elite uses the same layout as the Omni, commands with
+  report id `01` on the `0xFFC0` collection. No source documents a volume
+  write for it.
+- assumed: the Nova Pro Wireless prefixes commands with `06`; GGWP documents
+  `06 21 00 XX` and `06 25 00 XX` as volume writes for `0x12E0` only.
+- assumed: the wired Nova Pro (GameDAC Gen 2) takes commands as HID class
+  control transfers; no source documents a volume write for it.
+- unknown: product ids of the PlayStation and white editions of the Nova Pro
+  Wireless.
+- warning, from HeadsetControl issue 481: `01 B1` with an empty payload
+  switched noise cancelling off and reset settings on one Nova Elite. This
+  project never sends it.
+
+What the program does with this: these models are ignored unless
+`experimental_devices` is turned on in the settings file. When it is, their
+wheel moves the Windows slider and nothing at all is sent to them. Writing
+their volume needs someone to check a command on the real device first.
+
+Sources: `github.com/Sapd/HeadsetControl`, `github.com/hughes/GGWP`,
+`github.com/Dymstro/nova-chatmix-linux`,
+`github.com/elegos/Linux-Arctis-Manager`.
