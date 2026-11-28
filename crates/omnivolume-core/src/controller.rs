@@ -23,6 +23,12 @@ pub trait WindowsVolume {
     /// # Errors
     /// Fails when Windows refused the change.
     fn set_scalar(&mut self, scalar: f32) -> Result<(), Self::Error>;
+    /// Corrects the slider position (0.0..=1.0) by a hair, as discreetly as
+    /// possible.
+    ///
+    /// # Errors
+    /// Fails when Windows refused the change.
+    fn snap(&mut self, scalar: f32) -> Result<(), Self::Error>;
 }
 
 /// What a call ended up doing, for the caller to log.
@@ -30,6 +36,7 @@ pub trait WindowsVolume {
 pub enum Outcome {
     Nothing,
     WindowsSet(f32),
+    WindowsSnapped(f32),
     HardwareSet(u8),
     WindowsFailed(String),
     /// The write failed; the device is now considered lost.
@@ -71,11 +78,24 @@ impl<H: Hardware, W: WindowsVolume, C: Clock> Controller<H, W, C> {
         self.dispatch(Event::Windows { scalar, own })
     }
 
+    /// When [`Self::tick`] should next be called, on the injected clock.
+    pub fn deadline(&self) -> Option<crate::sync::Millis> {
+        self.engine.deadline()
+    }
+
+    pub fn tick(&mut self) -> Outcome {
+        self.dispatch(Event::Tick)
+    }
+
     fn dispatch(&mut self, event: Event) -> Outcome {
         match self.engine.handle(event, &self.clock) {
             None => Outcome::Nothing,
             Some(Command::SetWindows(scalar)) => match self.windows.set_scalar(scalar) {
                 Ok(()) => Outcome::WindowsSet(scalar),
+                Err(err) => Outcome::WindowsFailed(err.to_string()),
+            },
+            Some(Command::Snap(scalar)) => match self.windows.snap(scalar) {
+                Ok(()) => Outcome::WindowsSnapped(scalar),
                 Err(err) => Outcome::WindowsFailed(err.to_string()),
             },
             Some(Command::SetHardware(raw)) => {
@@ -134,6 +154,10 @@ mod tests {
     impl WindowsVolume for FakeWindows {
         type Error = &'static str;
         fn set_scalar(&mut self, scalar: f32) -> Result<(), Self::Error> {
+            self.0.borrow_mut().push(scalar);
+            Ok(())
+        }
+        fn snap(&mut self, scalar: f32) -> Result<(), Self::Error> {
             self.0.borrow_mut().push(scalar);
             Ok(())
         }

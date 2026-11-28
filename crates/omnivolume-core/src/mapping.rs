@@ -8,13 +8,40 @@
 //!
 //! The curve is linear. Because the hardware has more values than the slider
 //! has positions, a few neighbouring hardware values share a position.
+//!
+//! That is the [`Grid::Windows`] behaviour. With [`Grid::Headset`] the slider
+//! is placed instead on the exact position of each hardware value
+//! ([`raw_to_scalar`]): 57 positions, most of them not whole percentages.
 
 use crate::protocol::VOLUME_RAW_QUIETEST;
 
 /// Number of 2 % steps between the two ends of the slider.
 pub const SLIDER_STEPS: u8 = 50;
 
-fn clean(scalar: f32) -> f32 {
+/// The positions the program places the Windows slider on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Grid {
+    /// Multiples of 2 %, the step of the volume keys. About one wheel notch
+    /// in nine then leaves the slider where it is.
+    #[default]
+    Windows,
+    /// One position per hardware value: every wheel notch moves the slider
+    /// and every key press moves the hardware by exactly one value.
+    Headset,
+}
+
+/// Windows stores the level in decibels and reports a slightly different
+/// scalar than the one it was given. Two scalars closer than this are the
+/// same position. Far below the distance between two hardware values (1.8 %).
+pub const SCALAR_NOISE: f32 = 0.004;
+
+/// Whether two scalars are the same slider position, rounding aside.
+#[must_use]
+pub fn same_position(a: f32, b: f32) -> bool {
+    (a - b).abs() <= SCALAR_NOISE
+}
+
+pub(crate) fn clean(scalar: f32) -> f32 {
     if scalar.is_nan() {
         0.0
     } else {
@@ -54,6 +81,13 @@ pub fn scalar_to_raw(scalar: f32) -> u8 {
         VOLUME_RAW_QUIETEST,
     );
     VOLUME_RAW_QUIETEST - up
+}
+
+/// Slider scalar that stands exactly for a hardware value.
+#[must_use]
+pub fn raw_to_scalar(raw: u8) -> f32 {
+    let up = VOLUME_RAW_QUIETEST - raw.min(VOLUME_RAW_QUIETEST);
+    f32::from(up) / f32::from(VOLUME_RAW_QUIETEST)
 }
 
 /// Slider position, in 2 % steps, for a hardware value.
@@ -134,6 +168,14 @@ pub(crate) mod tests {
             // Windows stores the level in decibels and gives back a slightly
             // different scalar than the one it was given.
             prop_assert_eq!(scalar_to_step(step_to_scalar(step) + noise), step);
+        }
+
+        #[test]
+        fn exact_slider_position_names_its_hardware_value(
+            raw in 0u8..=0x38,
+            noise in -SCALAR_NOISE..SCALAR_NOISE,
+        ) {
+            prop_assert_eq!(scalar_to_raw(raw_to_scalar(raw) + noise), raw);
         }
 
         #[test]

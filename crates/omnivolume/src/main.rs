@@ -104,6 +104,15 @@ impl WindowsVolume for Slider<'_> {
             .map_err(|err| err.to_string())?;
         keys::press(key).map_err(|err| err.to_string())
     }
+
+    fn snap(&mut self, scalar: f32) -> Result<(), String> {
+        if self.dry_run {
+            return Ok(());
+        }
+        self.watcher
+            .set_scalar(scalar)
+            .map_err(|err| err.to_string())
+    }
 }
 
 /// Opens the event collection for reading and returns it with the path of
@@ -183,7 +192,7 @@ fn describe(outcome: &Outcome, dry_run: bool) -> Option<String> {
     let would = if dry_run { "would set" } else { "set" };
     match outcome {
         Outcome::Nothing => None,
-        Outcome::WindowsSet(scalar) => {
+        Outcome::WindowsSet(scalar) | Outcome::WindowsSnapped(scalar) => {
             Some(format!("{would} Windows slider to {}", percent(*scalar)))
         }
         Outcome::HardwareSet(raw) => Some(format!("{would} device volume to {raw}")),

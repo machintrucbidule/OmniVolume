@@ -8,8 +8,17 @@
 //! 3. a Windows change that leaves the slider on the position the hardware
 //!    value already corresponds to is a no-op, which makes any echo harmless
 //!    even if guards 1 and 2 fail.
+//!
+//! With [`Grid::Headset`] the slider rests on the exact position of the
+//! hardware value. A volume key moves it by 2 %, a little more than one
+//! hardware value: the hardware follows by exactly one value, and once the
+//! slider has been left alone for the hold time it is put back on the exact
+//! position ([`Command::Snap`]). The caller learns when to come back from
+//! [`Engine::deadline`] and then sends [`Event::Tick`]. The slider is never
+//! corrected while it is still moving, so a mouse drag is not fought.
 
-use crate::mapping;
+use crate::mapping::{self, Grid};
+use crate::protocol::VOLUME_RAW_QUIETEST;
 
 /// Milliseconds on a monotonic clock.
 pub type Millis = u64;
@@ -34,23 +43,31 @@ pub enum Event {
     /// The device became reachable; its current volume is unknown.
     DeviceConnected,
     DeviceLost,
+    /// The time given by [`Engine::deadline`] has come.
+    Tick,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Command {
-    /// Always a multiple of 2 %.
+    /// Follow a wheel movement. A multiple of 2 % with [`Grid::Windows`].
     SetWindows(f32),
     SetHardware(u8),
+    /// Put the slider back on the exact position of the hardware value,
+    /// without drawing attention to it. Only with [`Grid::Headset`].
+    Snap(f32),
 }
 
 #[derive(Debug)]
 pub struct Engine {
+    grid: Grid,
     hold: Millis,
     /// Last known hardware value.
     hardware: Option<u8>,
     windows: f32,
     connected: bool,
     last_wheel: Option<Millis>,
+    /// When the slider is due to be checked against the hardware value.
+    settle_at: Option<Millis>,
 }
 
 impl Engine {
@@ -58,16 +75,124 @@ impl Engine {
     /// movement. `windows` is the endpoint's current slider position.
     #[must_use]
     pub fn new(hold: Millis, windows: f32) -> Self {
+        Self::with_grid(Grid::Windows, hold, windows)
+    }
+
+    #[must_use]
+    pub fn with_grid(grid: Grid, hold: Millis, windows: f32) -> Self {
         Self {
+            grid,
             hold,
             hardware: None,
-            windows,
+            windows: mapping::clean(windows),
             connected: false,
             last_wheel: None,
+            settle_at: None,
         }
     }
 
+    /// When [`Event::Tick`] is next wanted, if at all. `None` whenever
+    /// nothing is pending: the caller can then wait without a time limit.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Millis> {
+        self.settle_at
+    }
+
     pub fn handle(&mut self, event: Event, clock: &impl Clock) -> Option<Command> {
+        match self.grid {
+            Grid::Windows => self.handle_on_windows_grid(event, clock),
+            Grid::Headset => self.handle_on_headset_grid(event, clock),
+        }
+    }
+
+    fn in_hold(&self, now: Millis) -> bool {
+        self.last_wheel
+            .is_some_and(|at| now.saturating_sub(at) < self.hold)
+    }
+
+    fn handle_on_headset_grid(&mut self, event: Event, clock: &impl Clock) -> Option<Command> {
+        let now = clock.now();
+        match event {
+            Event::Wheel { raw } => {
+                let raw = raw.min(VOLUME_RAW_QUIETEST);
+                self.hardware = Some(raw);
+                self.last_wheel = Some(now);
+                self.settle_at = Some(now.saturating_add(self.hold));
+                let scalar = mapping::raw_to_scalar(raw);
+                if mapping::same_position(self.windows, scalar) {
+                    return None;
+                }
+                self.windows = scalar;
+                Some(Command::SetWindows(scalar))
+            }
+            Event::Windows { scalar, own } => {
+                let scalar = mapping::clean(scalar);
+                let before = self.windows;
+                // Always remembered, so that the check made once things are
+                // quiet sees where the slider really is.
+                self.windows = scalar;
+                if own || self.in_hold(now) || !self.connected {
+                    return None;
+                }
+                self.settle_at = Some(now.saturating_add(self.hold));
+                let nearest = mapping::scalar_to_raw(scalar);
+                let raw = match self.hardware {
+                    None => nearest,
+                    Some(hardware) => {
+                        let rest = mapping::raw_to_scalar(hardware);
+                        if mapping::same_position(scalar, rest) {
+                            return None;
+                        }
+                        if nearest == hardware && mapping::same_position(before, rest) {
+                            // The slider left its resting position without
+                            // reaching the next one: a key press, which must
+                            // always be heard.
+                            if scalar > rest {
+                                hardware.saturating_sub(1)
+                            } else {
+                                (hardware + 1).min(VOLUME_RAW_QUIETEST)
+                            }
+                        } else {
+                            nearest
+                        }
+                    }
+                };
+                if self.hardware == Some(raw) {
+                    return None;
+                }
+                self.hardware = Some(raw);
+                Some(Command::SetHardware(raw))
+            }
+            Event::Tick => {
+                if !self.settle_at.is_some_and(|at| now >= at) {
+                    return None;
+                }
+                self.settle_at = None;
+                let rest = mapping::raw_to_scalar(self.hardware?);
+                if !self.connected || mapping::same_position(self.windows, rest) {
+                    return None;
+                }
+                self.windows = rest;
+                Some(Command::Snap(rest))
+            }
+            Event::DeviceConnected => {
+                self.connected = true;
+                self.last_wheel = None;
+                self.settle_at = Some(now.saturating_add(self.hold));
+                let raw = mapping::scalar_to_raw(self.windows);
+                self.hardware = Some(raw);
+                Some(Command::SetHardware(raw))
+            }
+            Event::DeviceLost => {
+                self.connected = false;
+                self.hardware = None;
+                self.settle_at = None;
+                None
+            }
+        }
+    }
+
+    fn handle_on_windows_grid(&mut self, event: Event, clock: &impl Clock) -> Option<Command> {
         match event {
             Event::Wheel { raw } => {
                 self.hardware = Some(raw);
@@ -81,10 +206,7 @@ impl Engine {
                 Some(Command::SetWindows(scalar))
             }
             Event::Windows { scalar, own } => {
-                let in_hold = self
-                    .last_wheel
-                    .is_some_and(|at| clock.now().saturating_sub(at) < self.hold);
-                if own || in_hold {
+                if own || self.in_hold(clock.now()) {
                     return None;
                 }
                 self.windows = scalar;
@@ -101,6 +223,7 @@ impl Engine {
                 self.hardware = None;
                 None
             }
+            Event::Tick => None,
         }
     }
 
@@ -128,7 +251,9 @@ mod tests {
 
     use super::*;
     use crate::mapping::tests::cases;
-    use crate::mapping::{raw_to_step, scalar_to_raw, step_to_scalar};
+    use crate::mapping::{
+        SCALAR_NOISE, raw_to_scalar, raw_to_step, same_position, scalar_to_raw, step_to_scalar,
+    };
 
     struct FakeClock(Cell<Millis>);
 
@@ -279,8 +404,112 @@ mod tests {
         );
     }
 
+    /// Headset-grid engine, device connected, slider resting on `raw`.
+    fn resting(raw: u8, clock: &FakeClock) -> Engine {
+        let mut engine = Engine::with_grid(Grid::Headset, HOLD, raw_to_scalar(raw));
+        assert_eq!(
+            engine.handle(Event::DeviceConnected, clock),
+            Some(Command::SetHardware(raw))
+        );
+        clock.advance(HOLD);
+        assert_eq!(engine.handle(Event::Tick, clock), None);
+        assert_eq!(engine.deadline(), None);
+        engine
+    }
+
+    fn moved_to(scalar: f32) -> Event {
+        Event::Windows { scalar, own: false }
+    }
+
+    #[test]
+    fn windows_grid_never_asks_to_be_called_back() {
+        let clock = FakeClock::new();
+        let mut engine = aligned(25, &clock);
+        engine.handle(Event::Wheel { raw: 22 }, &clock);
+        engine.handle(keyboard(10), &clock);
+        assert_eq!(engine.deadline(), None);
+        assert_eq!(engine.handle(Event::Tick, &clock), None);
+    }
+
+    #[test]
+    fn on_the_headset_grid_every_wheel_notch_moves_the_slider() {
+        let clock = FakeClock::new();
+        let mut engine = resting(0x38, &clock);
+        for raw in (0..0x38).rev() {
+            assert_eq!(
+                engine.handle(Event::Wheel { raw }, &clock),
+                Some(Command::SetWindows(raw_to_scalar(raw))),
+                "raw {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn on_the_headset_grid_the_slider_is_snapped_once_it_is_quiet() {
+        let clock = FakeClock::new();
+        let mut engine = resting(28, &clock);
+        // A small move up, short of the next hardware value's position.
+        assert_eq!(
+            engine.handle(moved_to(0.508), &clock),
+            Some(Command::SetHardware(27))
+        );
+        let due = engine.deadline().expect("a snap is pending");
+        clock.advance(HOLD - 1);
+        assert!(clock.now() < due);
+        assert_eq!(engine.handle(Event::Tick, &clock), None, "too early");
+        clock.advance(1);
+        assert_eq!(
+            engine.handle(Event::Tick, &clock),
+            Some(Command::Snap(raw_to_scalar(27)))
+        );
+        assert_eq!(engine.deadline(), None);
+    }
+
+    #[test]
+    fn on_the_headset_grid_a_drag_is_followed_and_not_corrected_on_the_way() {
+        let clock = FakeClock::new();
+        let mut engine = resting(28, &clock);
+        let mut written = Vec::new();
+        for percent in [51u8, 52, 53, 54, 55, 56, 57] {
+            clock.advance(15);
+            match engine.handle(moved_to(f32::from(percent) / 100.0), &clock) {
+                Some(Command::SetHardware(raw)) => written.push(raw),
+                Some(other) => panic!("unexpected {other:?}"),
+                None => {}
+            }
+            assert_eq!(engine.handle(Event::Tick, &clock), None, "at {percent} %");
+        }
+        // Ever louder, never back and forth.
+        assert!(
+            written.windows(2).all(|pair| pair[1] < pair[0]),
+            "{written:?}"
+        );
+        assert_eq!(written.last(), Some(&scalar_to_raw(0.57)));
+    }
+
+    #[test]
+    fn on_the_headset_grid_a_late_key_echo_after_a_wheel_move_is_corrected() {
+        // The wheel went to 30. The slider was placed, then a volume key
+        // press (used to show the indicator) left it slightly off.
+        let clock = FakeClock::new();
+        let mut engine = resting(28, &clock);
+        engine.handle(Event::Wheel { raw: 30 }, &clock);
+        clock.advance(20);
+        assert_eq!(engine.handle(moved_to(0.48), &clock), None);
+        clock.advance(HOLD);
+        assert_eq!(
+            engine.handle(Event::Tick, &clock),
+            Some(Command::Snap(raw_to_scalar(30)))
+        );
+    }
+
+    fn any_grid() -> impl Strategy<Value = Grid> {
+        prop_oneof![Just(Grid::Windows), Just(Grid::Headset)]
+    }
+
     fn any_event() -> impl Strategy<Value = Event> {
         prop_oneof![
+            1 => Just(Event::Tick),
             4 => (0u8..=0x38).prop_map(|raw| Event::Wheel { raw }),
             4 => (proptest::num::f32::ANY, any::<bool>())
                 .prop_map(|(scalar, own)| Event::Windows { scalar, own }),
@@ -294,10 +523,11 @@ mod tests {
 
         #[test]
         fn no_sequence_of_events_writes_outside_the_device_range(
+            grid in any_grid(),
             events in proptest::collection::vec((any_event(), 0u64..600), 0..40),
         ) {
             let clock = FakeClock::new();
-            let mut engine = Engine::new(HOLD, 0.5);
+            let mut engine = Engine::with_grid(grid, HOLD, 0.5);
             for (event, delay) in events {
                 clock.advance(delay);
                 if let Some(Command::SetHardware(raw)) = engine.handle(event, &clock) {
@@ -308,18 +538,63 @@ mod tests {
 
         #[test]
         fn an_unflagged_echo_of_any_command_ends_the_exchange(
+            grid in any_grid(),
+            noise in -SCALAR_NOISE..SCALAR_NOISE,
             events in proptest::collection::vec((any_event(), 0u64..600), 0..40),
         ) {
             // Worst case for loop prevention: Windows reports the program's
-            // own slider change without the flag, after the hold time.
+            // own slider change without the flag, after the hold time, and
+            // with its usual rounding.
             let clock = FakeClock::new();
-            let mut engine = Engine::new(HOLD, 0.5);
+            let mut engine = Engine::with_grid(grid, HOLD, 0.5);
             for (event, delay) in events {
                 clock.advance(delay);
-                if let Some(Command::SetWindows(scalar)) = engine.handle(event, &clock) {
+                if let Some(Command::SetWindows(scalar) | Command::Snap(scalar)) =
+                    engine.handle(event, &clock)
+                {
                     clock.advance(HOLD);
-                    let echo = Event::Windows { scalar, own: false };
+                    let echo = Event::Windows { scalar: scalar + noise, own: false };
                     prop_assert_eq!(engine.handle(echo, &clock), None);
+                    prop_assert_eq!(engine.handle(Event::Tick, &clock), None);
+                }
+            }
+        }
+
+        #[test]
+        fn on_the_headset_grid_a_key_press_from_rest_moves_exactly_one_value(
+            start in 1u8..0x38,
+            presses in proptest::collection::vec(
+                (any::<bool>(), SCALAR_NOISE * 1.01..0.02f32),
+                1..30,
+            ),
+        ) {
+            // Whether Windows adds a full 2 % or stops at its own next
+            // position (anything from just off the resting place to 2 %).
+            let clock = FakeClock::new();
+            let mut engine = resting(start, &clock);
+            let mut raw = start;
+            for (up, travel) in presses {
+                let rest = raw_to_scalar(raw);
+                let (scalar, expected) = if up {
+                    (rest + travel, raw - 1)
+                } else {
+                    (rest - travel, raw + 1)
+                };
+                prop_assert_eq!(
+                    engine.handle(moved_to(scalar), &clock),
+                    Some(Command::SetHardware(expected))
+                );
+                raw = expected;
+                clock.advance(HOLD);
+                match engine.handle(Event::Tick, &clock) {
+                    Some(Command::Snap(snapped)) => {
+                        prop_assert_eq!(snapped.to_bits(), raw_to_scalar(raw).to_bits());
+                    }
+                    None => prop_assert!(same_position(scalar, raw_to_scalar(raw))),
+                    other => prop_assert!(false, "unexpected {:?}", other),
+                }
+                if raw == 0 || raw == 0x38 {
+                    break;
                 }
             }
         }
