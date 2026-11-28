@@ -118,8 +118,13 @@ impl State {
         if menu.is_null() {
             return;
         }
-        // One greyed, informative entry per line of the status.
-        let status: Vec<Vec<u16>> = self.status().lines().map(wide).collect();
+        // Greyed, informative entries: the program's name, then one per
+        // line of the status.
+        let text = self.status();
+        let status: Vec<Vec<u16>> = std::iter::once(self.app_name.as_str())
+            .chain(text.lines())
+            .map(wide)
+            .collect();
         let items = self
             .items
             .lock()

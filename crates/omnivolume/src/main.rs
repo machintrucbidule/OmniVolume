@@ -717,7 +717,9 @@ fn main() -> ExitCode {
         // The receiver only goes away when the program ends.
         let _ = menu.send(Message::Menu(id));
     };
-    let (tray, status) = match Tray::new(APP_NAME, ICON_RESOURCE, "Starting", on_command) {
+    // The name shown in the tooltip and at the top of the menu.
+    let title = format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
+    let (tray, status) = match Tray::new(&title, ICON_RESOURCE, "Starting", on_command) {
         Ok(created) => created,
         Err(err) => {
             eprintln!("error: {err}");
