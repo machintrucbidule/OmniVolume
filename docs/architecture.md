@@ -25,6 +25,7 @@ test: they are checked by running them on the real device.
 | `reconnect` | Delay between attempts to find a missing headset |
 | `config` | Text format of the settings file |
 | `logfile` | The size-bounded log file |
+| `update` | Version comparison and SHA-256, for the update check |
 | `hid_path` | Parsing of Windows HID device paths |
 
 Time is injected through the `Clock` trait, so no test waits. The engine
@@ -43,6 +44,7 @@ never calls back by itself: when it needs to act later it exposes a
 | `tray` | Notification-area icon, its menu, and the message loop |
 | `startup` | Shortcut in the Startup folder |
 | `instance` | Single-instance guard |
+| `http` | HTTPS download through the client that ships with Windows |
 | `console`, `localtime` | Attaching to the parent terminal; local date and time |
 
 Every `unsafe` block carries a `SAFETY` comment; a lint enforces it.

@@ -13,6 +13,8 @@
     reason = "the executable is named after the project, OmniVolume"
 )]
 
+mod updater;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::OnceLock;
@@ -28,6 +30,7 @@ use omnivolume_core::mapping::{self, Curve, Grid};
 use omnivolume_core::protocol::{self, InputEvent};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
+use omnivolume_core::update::Version;
 use omnivolume_win::audio_watch::Watcher;
 use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
@@ -52,6 +55,8 @@ const MENU_OPEN_LOG: u16 = 5;
 const MENU_CURVE_LINEAR: u16 = 6;
 const MENU_CURVE_GENTLE: u16 = 7;
 const MENU_CURVE_STRONG: u16 = 8;
+const MENU_INSTALL_UPDATE: u16 = 9;
+const MENU_CHECK_UPDATES: u16 = 10;
 /// Not a command: draws a line between groups.
 const MENU_SEPARATOR: u16 = 0;
 
@@ -95,9 +100,10 @@ const HOLD_MS: Millis = 250;
 const RETRY_SHORTEST_MS: Millis = 1_000;
 const RETRY_LONGEST_MS: Millis = 30_000;
 
-const USAGE: &str = "usage: OmniVolume [--console | --dry-run]
+const USAGE: &str = "usage: OmniVolume [--console | --dry-run | --after-update]
   --console     print what is done to the terminal the program was started from
-  --dry-run     observe and print what would be done, change nothing";
+  --dry-run     observe and print what would be done, change nothing
+  --after-update  used by the program itself when it restarts after an update";
 
 enum Message {
     /// A line of the icon's menu was clicked.
@@ -110,6 +116,10 @@ enum Message {
     },
     /// The default Windows output is another one, or none.
     OutputChanged,
+    /// The answer to "is there a newer release?".
+    UpdateChecked(Result<Option<Version>, String>),
+    /// The new executable is in place at this path, or the reason it is not.
+    UpdateInstalled(Result<PathBuf, String>),
     Wheel(u8),
     Connected {
         model: &'static Model,
@@ -357,13 +367,28 @@ fn set_start_with_windows(on: bool) -> Result<(), String> {
     }
 }
 
-fn menu_items(grid: Grid, curve: Curve) -> Vec<MenuItem> {
+/// Asks, on a short-lived thread, whether a newer release exists.
+fn check_for_updates(tx: &Sender<Message>) {
+    let tx = tx.clone();
+    thread::spawn(move || {
+        // The receiver only goes away when the program ends.
+        let _ = tx.send(Message::UpdateChecked(updater::check()));
+    });
+}
+
+fn menu_items(grid: Grid, curve: Curve, update: Option<Version>) -> Vec<MenuItem> {
     let item = |id, label: &str, checked| MenuItem {
         id,
         label: label.to_owned(),
         checked,
     };
+    let update_line = match update {
+        Some(version) => item(MENU_INSTALL_UPDATE, &format!("Update to {version}"), false),
+        None => item(MENU_CHECK_UPDATES, "Check for updates", false),
+    };
     vec![
+        update_line,
+        item(MENU_SEPARATOR, "", false),
         item(
             MENU_GRID_WINDOWS,
             "Slider on even percentages",
@@ -501,7 +526,9 @@ fn run(
     let (mut config, mut config_problem) = load_config(dry_run);
     let mut grid = config.slider_grid;
     let mut curve = config.volume_curve;
-    status.set_items(menu_items(grid, curve));
+    // The newer release found, if any.
+    let mut update: Option<Version> = None;
+    status.set_items(menu_items(grid, curve, update));
     let clock = MonotonicClock(Instant::now());
 
     let mut generation: u32 = 0;
@@ -555,6 +582,10 @@ fn run(
     }
 
     let device_tx = tx.clone();
+    if config.check_updates && !dry_run {
+        check_for_updates(&tx);
+    }
+
     let experimental = config.experimental_devices;
     if experimental {
         say!("experimental headsets: on (wheel only, nothing is sent to them)");
@@ -584,6 +615,55 @@ fn run(
                 }
                 continue;
             }
+            Message::Menu(MENU_CHECK_UPDATES) => {
+                if dry_run {
+                    println!("would look for a newer version");
+                } else {
+                    check_for_updates(&tx);
+                }
+                continue;
+            }
+            Message::UpdateChecked(answer) => {
+                match answer {
+                    Ok(Some(version)) => {
+                        say!("update available: {version}");
+                        update = Some(version);
+                    }
+                    Ok(None) => say!("no newer version"),
+                    Err(err) => say!("update check failed: {err}"),
+                }
+                status.set_items(menu_items(grid, curve, update));
+                continue;
+            }
+            Message::Menu(MENU_INSTALL_UPDATE) => {
+                if dry_run {
+                    println!("would download and install the update");
+                } else {
+                    say!("downloading the update");
+                    let installed = tx.clone();
+                    thread::spawn(move || {
+                        // The receiver only goes away when the program ends.
+                        let _ = installed.send(Message::UpdateInstalled(updater::install()));
+                    });
+                }
+                continue;
+            }
+            Message::UpdateInstalled(Ok(path)) => {
+                say!("update installed, restarting");
+                match std::process::Command::new(&path)
+                    .arg("--after-update")
+                    .spawn()
+                {
+                    // The new copy waits for this one to be gone.
+                    Ok(_) => status.quit(),
+                    Err(err) => say!("the new version could not be started: {err}"),
+                }
+                continue;
+            }
+            Message::UpdateInstalled(Err(err)) => {
+                say!("update failed: {err}");
+                continue;
+            }
             Message::Menu(MENU_OPEN_LOG) => {
                 if let Some(path) = log_path()
                     && let Err(err) = std::process::Command::new("notepad.exe").arg(path).spawn()
@@ -604,7 +684,7 @@ fn run(
                 } else {
                     say!("start with Windows: {}", if on { "on" } else { "off" });
                 }
-                status.set_items(menu_items(grid, curve));
+                status.set_items(menu_items(grid, curve, update));
                 continue;
             }
             Message::Menu(
@@ -618,7 +698,7 @@ fn run(
                 };
                 config.volume_curve = curve;
                 config_problem = if dry_run { None } else { save_config(&config) };
-                status.set_items(menu_items(grid, curve));
+                status.set_items(menu_items(grid, curve, update));
                 status.set(&status_text(
                     device,
                     dry_run,
@@ -640,7 +720,7 @@ fn run(
                 config_problem = if dry_run { None } else { save_config(&config) };
                 controller.set_grid(grid);
                 controller.windows_mut().grid = grid;
-                status.set_items(menu_items(grid, curve));
+                status.set_items(menu_items(grid, curve, update));
                 status.set(&status_text(
                     device,
                     dry_run,
@@ -753,8 +833,9 @@ fn run(
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let after_update = args.as_slice() == ["--after-update"];
     let (dry_run, to_console) = match args.as_slice() {
-        [] => (false, false),
+        [] | ["--after-update"] => (false, false),
         ["--console"] => (false, true),
         ["--dry-run"] => (true, true),
         _ => {
@@ -773,10 +854,20 @@ fn main() -> ExitCode {
     let _instance = if dry_run {
         None
     } else {
-        let Some(claim) = SingleInstance::claim(APP_NAME) else {
+        // After an update the previous copy is still closing: give it a
+        // few seconds. This is the only place the program ever polls.
+        let attempts = if after_update { 50 } else { 1 };
+        let claim = (0..attempts).find_map(|attempt| {
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(100));
+            }
+            SingleInstance::claim(APP_NAME)
+        });
+        let Some(claim) = claim else {
             eprintln!("{APP_NAME} is already running");
             return ExitCode::SUCCESS;
         };
+        updater::remove_leftovers();
         Some(claim)
     };
 
@@ -810,6 +901,6 @@ fn main() -> ExitCode {
         }
     });
     tray.run();
-    say!("{APP_NAME} quit from its menu");
+    say!("{APP_NAME} stopped");
     ExitCode::SUCCESS
 }

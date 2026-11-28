@@ -69,6 +69,8 @@ Everything is in the menu of the orange icon in the notification area:
 - **Volume curve**: linear, or two curves that keep the headset louder in
   the lower part of the slider, where the sound is otherwise faint;
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;
+- **Check for updates**, which becomes **Update to x.y.z** when a newer
+  version is published. One click downloads it, checks it and restarts;
 - **Open settings file** and **Open log file**.
 
 OmniVolume only acts while the default Windows output is one of the
@@ -83,6 +85,16 @@ Files it writes:
 | `%APPDATA%\OmniVolume\config.toml` | Settings, with comments |
 | `%LOCALAPPDATA%\OmniVolume\OmniVolume.log` | State changes and errors, 512 KiB at most |
 | `OmniVolume.lnk` in the Startup folder | Only if "Start with Windows" is on |
+
+## Updates and network use
+
+When it starts, OmniVolume makes one small HTTPS request to GitHub to read
+the version number of the latest release. That is its only network use. If
+a newer version exists, a menu line offers it; nothing is downloaded or
+installed until you click. The download is checked against the SHA-256
+published with the release, which catches a damaged file, not a release
+that would itself have been tampered with. Set `check_updates = "off"` in
+the settings file to make no request at start; the menu line still works.
 
 Command line: `--console` prints what is done to the terminal the program
 was started from; `--dry-run` observes and prints without changing anything.
@@ -102,6 +114,7 @@ was started from; `--dry-run` observes and prints without changing anything.
   all: behaviour across sleep and resume, and across a real Windows logon
   with "Start with Windows" on.
 - Windows may show a SmartScreen warning: the executable is not signed.
+- Installing an update from the menu has not been tried end to end yet.
 
 ## Documentation
 

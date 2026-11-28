@@ -161,11 +161,35 @@ Not verified: an actual start at logon.
 **R21. Only one copy runs at a time.**
 By hand only.
 
+## Updates
+
+**R23. An update is offered only for a published version that is strictly
+newer and plainly readable, and a download is installed only if it matches
+its published SHA-256.**
+Tests: `update::versions_are_read_with_or_without_the_tag_prefix`,
+`update::anything_that_is_not_a_plain_version_is_refused`,
+`update::numbers_are_compared_as_numbers_not_as_text`,
+`update::the_same_or_an_older_version_is_not_an_update`,
+`update::an_unreadable_answer_is_not_an_update`,
+`update::sha256_matches_the_published_test_vectors`,
+`update::a_download_is_accepted_only_with_its_exact_checksum`.
+The HTTPS download itself is covered by three tests that need the network
+and are not run by default (`cargo test -p omnivolume-win --test network --
+--ignored`): a file reached through a redirection, a missing file, an
+answer over the size limit.
+Not verified: replacing the running executable and restarting, which needs
+two published releases.
+
+**R24. Nothing is downloaded or installed without a click, and the check at
+start can be turned off.**
+By hand only. Not verified yet.
+
 ## Footprint
 
 **R22. Nothing runs while nothing changes.** Every thread is blocked on an
 event. The two exceptions are a time-limited wait while a slider correction
-is pending (250 ms, R9), and the search for a missing headset (R16).
+is pending (250 ms, R9), and the search for a missing headset (R16). The
+update check runs once, on a thread that ends with it.
 Measured by `scripts/measure.ps1` on the proof of concept: no processor time
 over 61 s of rest, about 10 MiB of working set. Not measured again since the
 tray icon, the log and the output tracking were added.

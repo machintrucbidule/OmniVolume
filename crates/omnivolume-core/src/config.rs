@@ -14,16 +14,30 @@ const CURVE_LINEAR: &str = "linear";
 const CURVE_GENTLE: &str = "gentle";
 const CURVE_STRONG: &str = "strong";
 const EXPERIMENTAL_DEVICES: &str = "experimental_devices";
+const CHECK_UPDATES: &str = "check_updates";
 const OFF: &str = "off";
 const ON: &str = "on";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub slider_grid: Grid,
     pub volume_curve: Curve,
     /// Also follow the wheel of models that were never checked on real
     /// hardware. Nothing is ever sent to those.
     pub experimental_devices: bool,
+    /// Look for a newer release when the program starts.
+    pub check_updates: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            slider_grid: Grid::default(),
+            volume_curve: Curve::default(),
+            experimental_devices: false,
+            check_updates: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -52,6 +66,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut grid_seen = false;
     let mut curve_seen = false;
     let mut experimental_seen = false;
+    let mut updates_seen = false;
     // Some editors put a byte order mark at the start of the file.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw_line) in text.lines().enumerate() {
@@ -131,6 +146,26 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                     }
                 };
             }
+            CHECK_UPDATES => {
+                if updates_seen {
+                    return Err(ConfigError::Duplicate {
+                        line,
+                        key: key.to_owned(),
+                    });
+                }
+                updates_seen = true;
+                config.check_updates = match value {
+                    OFF => false,
+                    ON => true,
+                    _ => {
+                        return Err(ConfigError::InvalidValue {
+                            line,
+                            key: key.to_owned(),
+                            value: value.to_owned(),
+                        });
+                    }
+                };
+            }
             _ => {
                 return Err(ConfigError::UnknownKey {
                     line,
@@ -155,6 +190,7 @@ pub fn render(config: &Config) -> String {
         Curve::Strong => CURVE_STRONG,
     };
     let experimental = if config.experimental_devices { ON } else { OFF };
+    let updates = if config.check_updates { ON } else { OFF };
     format!(
         "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
          \n\
@@ -179,7 +215,13 @@ pub fn render(config: &Config) -> String {
          #   \"{OFF}\": they are ignored.\n\
          #   \"{ON}\":  their wheel moves the Windows slider. Nothing is sent to\n\
          #          them, so the slider does not change their volume.\n\
-         {EXPERIMENTAL_DEVICES} = \"{experimental}\"\n"
+         {EXPERIMENTAL_DEVICES} = \"{experimental}\"\n\
+         \n\
+         # Look for a newer version on GitHub each time OmniVolume starts.\n\
+         # Nothing is installed without a click in the menu.\n\
+         #   \"{ON}\":  one small request at start.\n\
+         #   \"{OFF}\": never, unless asked from the menu.\n\
+         {CHECK_UPDATES} = \"{updates}\"\n"
     )
 }
 
@@ -192,12 +234,15 @@ mod tests {
         for slider_grid in [Grid::Windows, Grid::Headset] {
             for volume_curve in [Curve::Linear, Curve::Gentle, Curve::Strong] {
                 for experimental_devices in [false, true] {
-                    let config = Config {
-                        slider_grid,
-                        volume_curve,
-                        experimental_devices,
-                    };
-                    assert_eq!(parse(&render(&config)), Ok(config));
+                    for check_updates in [false, true] {
+                        let config = Config {
+                            slider_grid,
+                            volume_curve,
+                            experimental_devices,
+                            check_updates,
+                        };
+                        assert_eq!(parse(&render(&config)), Ok(config));
+                    }
                 }
             }
         }
@@ -209,6 +254,7 @@ mod tests {
         assert_eq!(Config::default().slider_grid, Grid::Windows);
         assert_eq!(Config::default().volume_curve, Curve::Linear);
         assert!(!Config::default().experimental_devices);
+        assert!(Config::default().check_updates);
         // A file written before a setting existed keeps working.
         assert_eq!(
             parse("slider_grid = \"headset\"\n"),
@@ -216,6 +262,7 @@ mod tests {
                 slider_grid: Grid::Headset,
                 volume_curve: Curve::Linear,
                 experimental_devices: false,
+                check_updates: true,
             })
         );
     }
@@ -230,6 +277,7 @@ mod tests {
                 slider_grid: Grid::Headset,
                 volume_curve: Curve::Linear,
                 experimental_devices: false,
+                check_updates: true,
             })
         );
     }

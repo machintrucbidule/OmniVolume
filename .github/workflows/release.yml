@@ -1,7 +1,8 @@
 name: Release
 
 # Pushing a tag such as v0.1.0 builds the executable and publishes it with
-# its SHA-256, which the program checks before installing an update.
+# its SHA-256 and a version.txt: the three files the program's own update
+# check reads from the latest release.
 on:
   push:
     tags: ["v*"]
@@ -38,6 +39,7 @@ jobs:
           cd target/release
           sha256sum OmniVolume.exe > OmniVolume.exe.sha256
           cat OmniVolume.exe.sha256
+          echo "${GITHUB_REF_NAME#v}" > version.txt
       - name: Publish
         shell: bash
         env:
@@ -46,6 +48,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             target/release/OmniVolume.exe \
             target/release/OmniVolume.exe.sha256 \
+            target/release/version.txt \
             --title "OmniVolume ${GITHUB_REF_NAME#v}" \
             --notes "See CHANGELOG.md for what changed." \
             --verify-tag

@@ -7,6 +7,12 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- Update check at start and from the menu; a newer version is installed
+  with one click, after its SHA-256 has been checked.
+- The version is shown at the top of the menu.
+
 ## [0.1.0]
 
 First version.

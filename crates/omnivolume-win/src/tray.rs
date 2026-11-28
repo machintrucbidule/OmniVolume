@@ -21,7 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LoadImageW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
     SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 
 /// Sent by the shell to the hidden window when the icon is clicked.
@@ -238,6 +238,13 @@ pub struct Status {
 }
 
 impl Status {
+    /// Removes the icon and ends [`Tray::run`], as picking Quit does.
+    pub fn quit(&self) {
+        // SAFETY: posting to a window handle is allowed from any thread and
+        // fails cleanly when the window no longer exists.
+        unsafe { PostMessageW(self.hwnd as HWND, WM_CLOSE, 0, 0) };
+    }
+
     /// Replaces the clickable lines of the menu. Takes effect the next
     /// time the menu is opened.
     pub fn set_items(&self, items: Vec<MenuItem>) {
