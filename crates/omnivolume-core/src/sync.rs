@@ -21,7 +21,7 @@
 //! output changes ([`Event::OutputChanged`]) the two sides usually disagree:
 //! the quieter one wins, so that the sound never gets louder by itself.
 
-use crate::mapping::{self, Grid};
+use crate::mapping::{self, Curve, Grid};
 use crate::protocol::VOLUME_RAW_QUIETEST;
 
 /// Milliseconds on a monotonic clock.
@@ -70,6 +70,7 @@ pub enum Command {
 #[derive(Debug)]
 pub struct Engine {
     grid: Grid,
+    curve: Curve,
     hold: Millis,
     /// Last known hardware value.
     hardware: Option<u8>,
@@ -94,6 +95,7 @@ impl Engine {
     pub fn with_grid(grid: Grid, hold: Millis, windows: f32) -> Self {
         Self {
             grid,
+            curve: Curve::Linear,
             hold,
             hardware: None,
             windows: mapping::clean(windows),
@@ -102,6 +104,32 @@ impl Engine {
             last_wheel: None,
             settle_at: None,
         }
+    }
+
+    /// The same engine with another curve between slider and hardware.
+    #[must_use]
+    pub fn with_curve(mut self, curve: Curve) -> Self {
+        self.curve = curve;
+        self
+    }
+
+    /// Changes the curve. The slider stays where it is and the hardware is
+    /// given the value that now goes with it, which may be louder: this is
+    /// only ever done at the user's request.
+    pub fn set_curve(&mut self, curve: Curve, clock: &impl Clock) -> Option<Command> {
+        self.curve = curve;
+        if !self.following || !self.connected {
+            return None;
+        }
+        if self.grid == Grid::Headset {
+            self.settle_at = Some(clock.now().saturating_add(self.hold));
+        }
+        let raw = self.curve.scalar_to_raw(self.windows);
+        if self.hardware == Some(raw) {
+            return None;
+        }
+        self.hardware = Some(raw);
+        Some(Command::SetHardware(raw))
     }
 
     /// When [`Event::Tick`] is next wanted, if at all. `None` whenever
@@ -151,8 +179,8 @@ impl Engine {
     /// Slider position that stands for a hardware value on the current grid.
     fn position_of(&self, raw: u8) -> f32 {
         match self.grid {
-            Grid::Windows => mapping::step_to_scalar(mapping::raw_to_step(raw)),
-            Grid::Headset => mapping::raw_to_scalar(raw),
+            Grid::Windows => mapping::step_to_scalar(self.curve.raw_to_step(raw)),
+            Grid::Headset => self.curve.raw_to_scalar(raw),
         }
     }
 
@@ -171,7 +199,7 @@ impl Engine {
         if self.grid == Grid::Headset {
             self.settle_at = Some(clock.now().saturating_add(self.hold));
         }
-        let wanted = mapping::scalar_to_raw(self.windows);
+        let wanted = self.curve.scalar_to_raw(self.windows);
         match self.hardware {
             // Lower raw means louder: the slider asks for more than the
             // device plays, so the slider comes down.
@@ -206,7 +234,7 @@ impl Engine {
                 self.hardware = Some(raw);
                 self.last_wheel = Some(now);
                 self.settle_at = Some(now.saturating_add(self.hold));
-                let scalar = mapping::raw_to_scalar(raw);
+                let scalar = self.curve.raw_to_scalar(raw);
                 if mapping::same_position(self.windows, scalar) {
                     return None;
                 }
@@ -227,7 +255,7 @@ impl Engine {
                     // arrives now is the volume key pressed to show the
                     // indicator, which rarely lands exactly on the position:
                     // put it right at once, before the eye can catch it.
-                    let rest = mapping::raw_to_scalar(self.hardware?);
+                    let rest = self.curve.raw_to_scalar(self.hardware?);
                     if mapping::same_position(scalar, rest) {
                         return None;
                     }
@@ -235,11 +263,11 @@ impl Engine {
                     return Some(Command::Snap(rest));
                 }
                 self.settle_at = Some(now.saturating_add(self.hold));
-                let nearest = mapping::scalar_to_raw(scalar);
+                let nearest = self.curve.scalar_to_raw(scalar);
                 let raw = match self.hardware {
                     None => nearest,
                     Some(hardware) => {
-                        let rest = mapping::raw_to_scalar(hardware);
+                        let rest = self.curve.raw_to_scalar(hardware);
                         if mapping::same_position(scalar, rest) {
                             return None;
                         }
@@ -268,7 +296,7 @@ impl Engine {
                     return None;
                 }
                 self.settle_at = None;
-                let rest = mapping::raw_to_scalar(self.hardware?);
+                let rest = self.curve.raw_to_scalar(self.hardware?);
                 if !self.connected || mapping::same_position(self.windows, rest) {
                     return None;
                 }
@@ -279,7 +307,7 @@ impl Engine {
                 self.connected = true;
                 self.last_wheel = None;
                 self.settle_at = Some(now.saturating_add(self.hold));
-                let raw = mapping::scalar_to_raw(self.windows);
+                let raw = self.curve.scalar_to_raw(self.windows);
                 self.hardware = Some(raw);
                 Some(Command::SetHardware(raw))
             }
@@ -298,7 +326,7 @@ impl Engine {
             Event::Wheel { raw } => {
                 self.hardware = Some(raw);
                 self.last_wheel = Some(clock.now());
-                let step = mapping::raw_to_step(raw);
+                let step = self.curve.raw_to_step(raw);
                 if mapping::scalar_to_step(self.windows) == step {
                     return None;
                 }
@@ -332,9 +360,9 @@ impl Engine {
         if !self.connected {
             return None;
         }
-        let raw = mapping::scalar_to_raw(self.windows);
+        let raw = self.curve.scalar_to_raw(self.windows);
         let same_position = self.hardware.is_some_and(|hardware| {
-            mapping::raw_to_step(hardware) == mapping::scalar_to_step(self.windows)
+            self.curve.raw_to_step(hardware) == mapping::scalar_to_step(self.windows)
         });
         if same_position || self.hardware == Some(raw) {
             return None;
@@ -351,7 +379,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::mapping::tests::cases;
+    use crate::mapping::tests::{any_curve, cases};
     use crate::mapping::{
         SCALAR_NOISE, raw_to_scalar, raw_to_step, same_position, scalar_to_raw, step_to_scalar,
     };
@@ -727,6 +755,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn changing_the_curve_gives_the_device_its_new_value_and_leaves_the_slider() {
+        let clock = FakeClock::new();
+        // Slider on 20 %.
+        let mut engine = aligned(10, &clock);
+        assert_eq!(
+            engine.set_curve(Curve::Strong, &clock),
+            Some(Command::SetHardware(Curve::Strong.scalar_to_raw(0.2)))
+        );
+        // Same curve again: nothing to do.
+        assert_eq!(engine.set_curve(Curve::Strong, &clock), None);
+        // The wheel is then read through the new curve.
+        let raw = Curve::Strong.scalar_to_raw(0.5);
+        assert_eq!(
+            engine.handle(Event::Wheel { raw }, &clock),
+            Some(Command::SetWindows(0.5))
+        );
+    }
+
+    #[test]
+    fn changing_the_curve_while_paused_or_unplugged_touches_nothing() {
+        let clock = FakeClock::new();
+        let mut engine = aligned(10, &clock);
+        engine.handle(Event::OutputChanged { scalar: None }, &clock);
+        assert_eq!(engine.set_curve(Curve::Strong, &clock), None);
+        let mut engine = Engine::new(HOLD, 0.2);
+        assert_eq!(engine.set_curve(Curve::Gentle, &clock), None);
+    }
+
     fn any_grid() -> impl Strategy<Value = Grid> {
         prop_oneof![Just(Grid::Windows), Just(Grid::Headset)]
     }
@@ -750,10 +807,11 @@ mod tests {
         #[test]
         fn no_sequence_of_events_writes_outside_the_device_range(
             grid in any_grid(),
+            curve in any_curve(),
             events in proptest::collection::vec((any_event(), 0u64..600), 0..40),
         ) {
             let clock = FakeClock::new();
-            let mut engine = Engine::with_grid(grid, HOLD, 0.5);
+            let mut engine = Engine::with_grid(grid, HOLD, 0.5).with_curve(curve);
             for (event, delay) in events {
                 clock.advance(delay);
                 if let Some(Command::SetHardware(raw)) = engine.handle(event, &clock) {
@@ -765,6 +823,7 @@ mod tests {
         #[test]
         fn an_unflagged_echo_of_any_command_ends_the_exchange(
             grid in any_grid(),
+            curve in any_curve(),
             noise in -SCALAR_NOISE..SCALAR_NOISE,
             events in proptest::collection::vec((any_event(), 0u64..600), 0..40),
         ) {
@@ -772,7 +831,7 @@ mod tests {
             // own slider change without the flag, after the hold time, and
             // with its usual rounding.
             let clock = FakeClock::new();
-            let mut engine = Engine::with_grid(grid, HOLD, 0.5);
+            let mut engine = Engine::with_grid(grid, HOLD, 0.5).with_curve(curve);
             for (event, delay) in events {
                 clock.advance(delay);
                 if let Some(Command::SetWindows(scalar) | Command::Snap(scalar)) =

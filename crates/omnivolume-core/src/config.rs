@@ -4,15 +4,20 @@
 //! is up to the caller. A file with a mistake is refused as a whole, with
 //! the line number, rather than half applied.
 
-use crate::mapping::Grid;
+use crate::mapping::{Curve, Grid};
 
 const SLIDER_GRID: &str = "slider_grid";
 const GRID_WINDOWS: &str = "windows";
 const GRID_HEADSET: &str = "headset";
+const VOLUME_CURVE: &str = "volume_curve";
+const CURVE_LINEAR: &str = "linear";
+const CURVE_GENTLE: &str = "gentle";
+const CURVE_STRONG: &str = "strong";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Config {
     pub slider_grid: Grid,
+    pub volume_curve: Curve,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -39,6 +44,7 @@ pub enum ConfigError {
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut config = Config::default();
     let mut grid_seen = false;
+    let mut curve_seen = false;
     // Some editors put a byte order mark at the start of the file.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw_line) in text.lines().enumerate() {
@@ -77,6 +83,27 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                     }
                 };
             }
+            VOLUME_CURVE => {
+                if curve_seen {
+                    return Err(ConfigError::Duplicate {
+                        line,
+                        key: key.to_owned(),
+                    });
+                }
+                curve_seen = true;
+                config.volume_curve = match value {
+                    CURVE_LINEAR => Curve::Linear,
+                    CURVE_GENTLE => Curve::Gentle,
+                    CURVE_STRONG => Curve::Strong,
+                    _ => {
+                        return Err(ConfigError::InvalidValue {
+                            line,
+                            key: key.to_owned(),
+                            value: value.to_owned(),
+                        });
+                    }
+                };
+            }
             _ => {
                 return Err(ConfigError::UnknownKey {
                     line,
@@ -95,6 +122,11 @@ pub fn render(config: &Config) -> String {
         Grid::Windows => GRID_WINDOWS,
         Grid::Headset => GRID_HEADSET,
     };
+    let curve = match config.volume_curve {
+        Curve::Linear => CURVE_LINEAR,
+        Curve::Gentle => CURVE_GENTLE,
+        Curve::Strong => CURVE_STRONG,
+    };
     format!(
         "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
          \n\
@@ -104,7 +136,14 @@ pub fn render(config: &Config) -> String {
          #   \"{GRID_HEADSET}\": on the headset's own 57 levels. Every wheel notch moves\n\
          #              the slider and every key press is one level; the\n\
          #              percentages shown are uneven (61, 63, 64...).\n\
-         {SLIDER_GRID} = \"{grid}\"\n"
+         {SLIDER_GRID} = \"{grid}\"\n\
+         \n\
+         # How the headset's own volume follows the slider.\n\
+         #   \"{CURVE_LINEAR}\": the same fraction of both ranges.\n\
+         #   \"{CURVE_GENTLE}\": the headset stays somewhat louder in the lower part of\n\
+         #             the slider, where the sound is otherwise faint.\n\
+         #   \"{CURVE_STRONG}\": the same, more markedly.\n\
+         {VOLUME_CURVE} = \"{curve}\"\n"
     )
 }
 
@@ -115,8 +154,13 @@ mod tests {
     #[test]
     fn what_is_written_is_read_back_the_same() {
         for slider_grid in [Grid::Windows, Grid::Headset] {
-            let config = Config { slider_grid };
-            assert_eq!(parse(&render(&config)), Ok(config));
+            for volume_curve in [Curve::Linear, Curve::Gentle, Curve::Strong] {
+                let config = Config {
+                    slider_grid,
+                    volume_curve,
+                };
+                assert_eq!(parse(&render(&config)), Ok(config));
+            }
         }
     }
 
@@ -124,6 +168,15 @@ mod tests {
     fn an_empty_file_means_the_defaults() {
         assert_eq!(parse(""), Ok(Config::default()));
         assert_eq!(Config::default().slider_grid, Grid::Windows);
+        assert_eq!(Config::default().volume_curve, Curve::Linear);
+        // A file written before a setting existed keeps working.
+        assert_eq!(
+            parse("slider_grid = \"headset\"\n"),
+            Ok(Config {
+                slider_grid: Grid::Headset,
+                volume_curve: Curve::Linear,
+            })
+        );
     }
 
     #[test]
@@ -133,7 +186,8 @@ mod tests {
         assert_eq!(
             parse(text),
             Ok(Config {
-                slider_grid: Grid::Headset
+                slider_grid: Grid::Headset,
+                volume_curve: Curve::Linear,
             })
         );
     }
@@ -146,6 +200,14 @@ mod tests {
                 line: 2,
                 key: "slider_grid".to_owned(),
                 value: "hedset".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse("volume_curve = \"loud\"\n"),
+            Err(ConfigError::InvalidValue {
+                line: 1,
+                key: "volume_curve".to_owned(),
+                value: "loud".to_owned(),
             })
         );
         assert_eq!(

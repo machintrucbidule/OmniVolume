@@ -3,7 +3,7 @@
 
 use std::fmt::Display;
 
-use crate::mapping::Grid;
+use crate::mapping::{Curve, Grid};
 use crate::sync::{Clock, Command, Engine, Event};
 
 /// Port to the device's volume.
@@ -89,6 +89,13 @@ impl<H: Hardware, W: WindowsVolume, C: Clock> Controller<H, W, C> {
         self.engine.set_grid(grid, &self.clock);
     }
 
+    /// Changes the curve between slider and hardware; the hardware is given
+    /// the value that now goes with the slider.
+    pub fn set_curve(&mut self, curve: Curve) -> Outcome {
+        let command = self.engine.set_curve(curve, &self.clock);
+        self.apply(command)
+    }
+
     /// The Windows port, for settings that live on the caller's side.
     pub fn windows_mut(&mut self) -> &mut W {
         &mut self.windows
@@ -105,7 +112,12 @@ impl<H: Hardware, W: WindowsVolume, C: Clock> Controller<H, W, C> {
     }
 
     fn dispatch(&mut self, event: Event) -> Outcome {
-        match self.engine.handle(event, &self.clock) {
+        let command = self.engine.handle(event, &self.clock);
+        self.apply(command)
+    }
+
+    fn apply(&mut self, command: Option<Command>) -> Outcome {
+        match command {
             None => Outcome::Nothing,
             Some(Command::SetWindows(scalar)) => match self.windows.set_scalar(scalar) {
                 Ok(()) => Outcome::WindowsSet(scalar),

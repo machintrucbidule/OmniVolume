@@ -9,6 +9,10 @@
 //! The curve is linear. Because the hardware has more values than the slider
 //! has positions, a few neighbouring hardware values share a position.
 //!
+//! With another [`Curve`] the hardware stays louder than that in the lower
+//! part of the slider: the output followed in Windows already gets quieter
+//! with its own slider, and both together make the bottom too faint.
+//!
 //! That is the [`Grid::Windows`] behaviour. With [`Grid::Headset`] the slider
 //! is placed instead on the exact position of each hardware value
 //! ([`raw_to_scalar`]): 57 positions, most of them not whole percentages.
@@ -28,6 +32,70 @@ pub enum Grid {
     /// One position per hardware value: every wheel notch moves the slider
     /// and every key press moves the hardware by exactly one value.
     Headset,
+}
+
+/// How the hardware volume follows the slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Curve {
+    /// The same fraction of both ranges.
+    #[default]
+    Linear,
+    /// The hardware stays somewhat louder in the lower part of the slider.
+    Gentle,
+    /// The same, more markedly.
+    Strong,
+}
+
+impl Curve {
+    /// Hardware fraction = slider fraction raised to this power. Below 1,
+    /// the low end is raised while both ends stay where they are.
+    fn exponent(self) -> f32 {
+        match self {
+            Self::Linear => 1.0,
+            Self::Gentle => 0.8,
+            Self::Strong => 0.6,
+        }
+    }
+
+    /// Fraction of the hardware range, 0.0 quietest, for a slider scalar.
+    fn hardware_fraction(self, scalar: f32) -> f32 {
+        let scalar = clean(scalar);
+        match self {
+            Self::Linear => scalar,
+            Self::Gentle | Self::Strong => scalar.powf(self.exponent()),
+        }
+    }
+
+    /// Slider scalar for a fraction of the hardware range.
+    fn slider_fraction(self, fraction: f32) -> f32 {
+        match self {
+            Self::Linear => fraction,
+            Self::Gentle | Self::Strong => fraction.powf(1.0 / self.exponent()),
+        }
+    }
+
+    /// Hardware value for a slider scalar. Never out of the hardware range.
+    #[must_use]
+    pub fn scalar_to_raw(self, scalar: f32) -> u8 {
+        let up = round_to_u8(
+            self.hardware_fraction(scalar) * f32::from(VOLUME_RAW_QUIETEST),
+            VOLUME_RAW_QUIETEST,
+        );
+        VOLUME_RAW_QUIETEST - up
+    }
+
+    /// Slider scalar that stands exactly for a hardware value.
+    #[must_use]
+    pub fn raw_to_scalar(self, raw: u8) -> f32 {
+        let up = VOLUME_RAW_QUIETEST - raw.min(VOLUME_RAW_QUIETEST);
+        self.slider_fraction(f32::from(up) / f32::from(VOLUME_RAW_QUIETEST))
+    }
+
+    /// Slider position, in 2 % steps, for a hardware value.
+    #[must_use]
+    pub fn raw_to_step(self, raw: u8) -> u8 {
+        scalar_to_step(self.raw_to_scalar(raw))
+    }
 }
 
 /// Windows stores the level in decibels and reports a slightly different
@@ -73,28 +141,23 @@ pub fn step_to_scalar(step: u8) -> f32 {
     f32::from(step.min(SLIDER_STEPS)) / f32::from(SLIDER_STEPS)
 }
 
-/// Hardware value for a slider scalar. Never out of the hardware range.
+/// Hardware value for a slider scalar, on the linear curve.
 #[must_use]
 pub fn scalar_to_raw(scalar: f32) -> u8 {
-    let up = round_to_u8(
-        clean(scalar) * f32::from(VOLUME_RAW_QUIETEST),
-        VOLUME_RAW_QUIETEST,
-    );
-    VOLUME_RAW_QUIETEST - up
+    Curve::Linear.scalar_to_raw(scalar)
 }
 
-/// Slider scalar that stands exactly for a hardware value.
+/// Slider scalar that stands exactly for a hardware value, on the linear
+/// curve.
 #[must_use]
 pub fn raw_to_scalar(raw: u8) -> f32 {
-    let up = VOLUME_RAW_QUIETEST - raw.min(VOLUME_RAW_QUIETEST);
-    f32::from(up) / f32::from(VOLUME_RAW_QUIETEST)
+    Curve::Linear.raw_to_scalar(raw)
 }
 
-/// Slider position, in 2 % steps, for a hardware value.
+/// Slider position, in 2 % steps, for a hardware value, on the linear curve.
 #[must_use]
 pub fn raw_to_step(raw: u8) -> u8 {
-    let up = VOLUME_RAW_QUIETEST - raw.min(VOLUME_RAW_QUIETEST);
-    scalar_to_step(f32::from(up) / f32::from(VOLUME_RAW_QUIETEST))
+    Curve::Linear.raw_to_step(raw)
 }
 
 #[cfg(test)]
@@ -117,6 +180,43 @@ pub(crate) mod tests {
         assert_eq!(scalar_to_raw(0.0), 0x38);
         assert_eq!(raw_to_step(0), 50);
         assert_eq!(raw_to_step(0x38), 0);
+    }
+
+    pub(crate) fn any_curve() -> impl Strategy<Value = Curve> {
+        prop_oneof![
+            Just(Curve::Linear),
+            Just(Curve::Gentle),
+            Just(Curve::Strong)
+        ]
+    }
+
+    #[test]
+    fn every_curve_keeps_both_ends_where_they_are() {
+        for curve in [Curve::Linear, Curve::Gentle, Curve::Strong] {
+            assert_eq!(curve.scalar_to_raw(1.0), 0, "{curve:?}");
+            assert_eq!(curve.scalar_to_raw(0.0), 0x38, "{curve:?}");
+            assert_eq!(
+                curve.raw_to_scalar(0).to_bits(),
+                1.0f32.to_bits(),
+                "{curve:?}"
+            );
+            assert_eq!(
+                curve.raw_to_scalar(0x38).to_bits(),
+                0.0f32.to_bits(),
+                "{curve:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stronger_curves_keep_the_device_louder_low_on_the_slider() {
+        // Lower raw means louder. At 20 % of the slider:
+        let linear = Curve::Linear.scalar_to_raw(0.2);
+        let gentle = Curve::Gentle.scalar_to_raw(0.2);
+        let strong = Curve::Strong.scalar_to_raw(0.2);
+        assert_eq!(linear, 45);
+        assert!(gentle < linear, "gentle {gentle}");
+        assert!(strong < gentle, "strong {strong}");
     }
 
     #[test]
@@ -176,6 +276,36 @@ pub(crate) mod tests {
             noise in -SCALAR_NOISE..SCALAR_NOISE,
         ) {
             prop_assert_eq!(scalar_to_raw(raw_to_scalar(raw) + noise), raw);
+        }
+
+        #[test]
+        fn a_curve_never_makes_the_device_quieter_than_the_linear_one(
+            curve in any_curve(),
+            scalar in 0.0f32..=1.0,
+        ) {
+            prop_assert!(curve.scalar_to_raw(scalar) <= Curve::Linear.scalar_to_raw(scalar));
+        }
+
+        #[test]
+        fn on_every_curve_a_hardware_value_survives_a_trip_through_the_slider(
+            curve in any_curve(),
+            raw in 0u8..=0x38,
+        ) {
+            prop_assert_eq!(curve.scalar_to_raw(curve.raw_to_scalar(raw)), raw);
+        }
+
+        #[test]
+        fn on_every_curve_louder_never_maps_to_quieter(
+            curve in any_curve(),
+            a in 0.0f32..=1.0,
+            b in 0.0f32..=1.0,
+            x in 0u8..=0x38,
+            y in 0u8..=0x38,
+        ) {
+            let (low, high) = if a <= b { (a, b) } else { (b, a) };
+            prop_assert!(curve.scalar_to_raw(high) <= curve.scalar_to_raw(low));
+            let (loud, quiet) = if x <= y { (x, y) } else { (y, x) };
+            prop_assert!(curve.raw_to_scalar(loud) >= curve.raw_to_scalar(quiet));
         }
 
         #[test]
