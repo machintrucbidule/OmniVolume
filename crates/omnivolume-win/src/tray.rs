@@ -33,7 +33,8 @@ const MENU_QUIT: usize = 1;
 /// Menu identifier of the caller's item 0; item `n` is `MENU_ITEMS + n`.
 const MENU_ITEMS: usize = 100;
 
-/// A clickable line of the menu, defined by the caller.
+/// A clickable line of the menu, defined by the caller. An empty label
+/// stands for a separator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     /// Passed back to the command handler when the line is clicked.
@@ -143,6 +144,10 @@ impl State {
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             for (index, (item, label)) in items.iter().zip(&labels).enumerate() {
+                if item.label.is_empty() {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+                    continue;
+                }
                 let check = if item.checked { MF_CHECKED } else { 0 };
                 AppendMenuW(menu, MF_STRING | check, MENU_ITEMS + index, label.as_ptr());
             }

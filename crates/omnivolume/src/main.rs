@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use omnivolume_core::config::{self, Config};
 use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
 use omnivolume_core::logfile::RotatingLog;
-use omnivolume_core::mapping::{self, Grid};
+use omnivolume_core::mapping::{self, Curve, Grid};
 use omnivolume_core::protocol::{self, InputEvent};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
@@ -48,6 +48,11 @@ const MENU_GRID_HEADSET: u16 = 2;
 const MENU_OPEN_SETTINGS: u16 = 3;
 const MENU_START_WITH_WINDOWS: u16 = 4;
 const MENU_OPEN_LOG: u16 = 5;
+const MENU_CURVE_LINEAR: u16 = 6;
+const MENU_CURVE_GENTLE: u16 = 7;
+const MENU_CURVE_STRONG: u16 = 8;
+/// Not a command: draws a line between groups.
+const MENU_SEPARATOR: u16 = 0;
 
 /// Each of the two log files stops growing at this size.
 const LOG_MAX_BYTES: u64 = 256 * 1024;
@@ -336,7 +341,7 @@ fn set_start_with_windows(on: bool) -> Result<(), String> {
     }
 }
 
-fn menu_items(grid: Grid) -> Vec<MenuItem> {
+fn menu_items(grid: Grid, curve: Curve) -> Vec<MenuItem> {
     let item = |id, label: &str, checked| MenuItem {
         id,
         label: label.to_owned(),
@@ -353,6 +358,23 @@ fn menu_items(grid: Grid) -> Vec<MenuItem> {
             "Slider on headset levels",
             grid == Grid::Headset,
         ),
+        item(MENU_SEPARATOR, "", false),
+        item(
+            MENU_CURVE_LINEAR,
+            "Volume curve: linear",
+            curve == Curve::Linear,
+        ),
+        item(
+            MENU_CURVE_GENTLE,
+            "Volume curve: louder at low levels",
+            curve == Curve::Gentle,
+        ),
+        item(
+            MENU_CURVE_STRONG,
+            "Volume curve: much louder at low levels",
+            curve == Curve::Strong,
+        ),
+        item(MENU_SEPARATOR, "", false),
         item(
             MENU_START_WITH_WINDOWS,
             "Start with Windows",
@@ -462,7 +484,8 @@ fn run(
 ) -> Result<(), String> {
     let (mut config, mut config_problem) = load_config(dry_run);
     let mut grid = config.slider_grid;
-    status.set_items(menu_items(grid));
+    let mut curve = config.volume_curve;
+    status.set_items(menu_items(grid, curve));
     let clock = MonotonicClock(Instant::now());
 
     let mut generation: u32 = 0;
@@ -490,6 +513,7 @@ fn run(
     ));
     say!("output: {output}");
     say!("slider grid: {grid:?}");
+    say!("volume curve: {curve:?}");
     if let Some(problem) = &config_problem {
         say!("settings ignored, defaults used: {problem}");
     }
@@ -503,7 +527,7 @@ fn run(
         println!("DRY RUN: nothing is sent to the device, the Windows slider is not moved");
     }
 
-    let engine = Engine::with_grid(grid, HOLD_MS, scalar.unwrap_or(0.0));
+    let engine = Engine::with_grid(grid, HOLD_MS, scalar.unwrap_or(0.0)).with_curve(curve);
     let slider = Slider {
         watcher,
         grid,
@@ -560,8 +584,31 @@ fn run(
                 } else {
                     say!("start with Windows: {}", if on { "on" } else { "off" });
                 }
-                status.set_items(menu_items(grid));
+                status.set_items(menu_items(grid, curve));
                 continue;
+            }
+            Message::Menu(
+                command @ (MENU_CURVE_LINEAR | MENU_CURVE_GENTLE | MENU_CURVE_STRONG),
+            ) => {
+                notable = true;
+                curve = match command {
+                    MENU_CURVE_GENTLE => Curve::Gentle,
+                    MENU_CURVE_STRONG => Curve::Strong,
+                    _ => Curve::Linear,
+                };
+                config.volume_curve = curve;
+                config_problem = if dry_run { None } else { save_config(&config) };
+                status.set_items(menu_items(grid, curve));
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                ));
+                (
+                    format!("volume curve: {curve:?}"),
+                    controller.set_curve(curve),
+                )
             }
             Message::Menu(command) => {
                 grid = match command {
@@ -573,7 +620,7 @@ fn run(
                 config_problem = if dry_run { None } else { save_config(&config) };
                 controller.set_grid(grid);
                 controller.windows_mut().grid = grid;
-                status.set_items(menu_items(grid));
+                status.set_items(menu_items(grid, curve));
                 status.set(&status_text(
                     device,
                     dry_run,
