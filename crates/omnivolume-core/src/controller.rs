@@ -94,6 +94,12 @@ impl<H: Hardware, W: WindowsVolume, C: Clock> Controller<H, W, C> {
         &mut self.windows
     }
 
+    /// Another Windows output is followed from now on, its slider being at
+    /// `scalar`; or none at all. The Windows port must already point at it.
+    pub fn output_changed(&mut self, scalar: Option<f32>) -> Outcome {
+        self.dispatch(Event::OutputChanged { scalar })
+    }
+
     pub fn tick(&mut self) -> Outcome {
         self.dispatch(Event::Tick)
     }

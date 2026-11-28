@@ -16,6 +16,10 @@
 //! position ([`Command::Snap`]). The caller learns when to come back from
 //! [`Engine::deadline`] and then sends [`Event::Tick`]. The slider is never
 //! corrected while it is still moving, so a mouse drag is not fought.
+//!
+//! The engine only works while an output is followed. When the followed
+//! output changes ([`Event::OutputChanged`]) the two sides usually disagree:
+//! the quieter one wins, so that the sound never gets louder by itself.
 
 use crate::mapping::{self, Grid};
 use crate::protocol::VOLUME_RAW_QUIETEST;
@@ -45,6 +49,11 @@ pub enum Event {
     DeviceLost,
     /// The time given by [`Engine::deadline`] has come.
     Tick,
+    /// Another Windows output is followed from now on, its slider being at
+    /// `scalar`; or none at all (`None`), and everything waits.
+    OutputChanged {
+        scalar: Option<f32>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,8 +61,9 @@ pub enum Command {
     /// Follow a wheel movement. A multiple of 2 % with [`Grid::Windows`].
     SetWindows(f32),
     SetHardware(u8),
-    /// Put the slider back on the exact position of the hardware value,
-    /// without drawing attention to it. Only with [`Grid::Headset`].
+    /// Place the slider without drawing attention to it: back on the exact
+    /// position of the hardware value ([`Grid::Headset`]), or down to the
+    /// hardware's level when a louder output starts being followed.
     Snap(f32),
 }
 
@@ -65,6 +75,8 @@ pub struct Engine {
     hardware: Option<u8>,
     windows: f32,
     connected: bool,
+    /// Whether a Windows output is followed at the moment.
+    following: bool,
     last_wheel: Option<Millis>,
     /// When the slider is due to be checked against the hardware value.
     settle_at: Option<Millis>,
@@ -86,6 +98,7 @@ impl Engine {
             hardware: None,
             windows: mapping::clean(windows),
             connected: false,
+            following: true,
             last_wheel: None,
             settle_at: None,
         }
@@ -110,9 +123,73 @@ impl Engine {
     }
 
     pub fn handle(&mut self, event: Event, clock: &impl Clock) -> Option<Command> {
+        if let Event::OutputChanged { scalar } = event {
+            return self.output_changed(scalar, clock);
+        }
+        if !self.following {
+            // Only keep track of the device; touch nothing.
+            match event {
+                Event::Wheel { raw } => self.hardware = Some(raw.min(VOLUME_RAW_QUIETEST)),
+                Event::DeviceConnected => {
+                    self.connected = true;
+                    self.hardware = None;
+                }
+                Event::DeviceLost => {
+                    self.connected = false;
+                    self.hardware = None;
+                }
+                Event::Windows { .. } | Event::Tick | Event::OutputChanged { .. } => {}
+            }
+            return None;
+        }
         match self.grid {
             Grid::Windows => self.handle_on_windows_grid(event, clock),
             Grid::Headset => self.handle_on_headset_grid(event, clock),
+        }
+    }
+
+    /// Slider position that stands for a hardware value on the current grid.
+    fn position_of(&self, raw: u8) -> f32 {
+        match self.grid {
+            Grid::Windows => mapping::step_to_scalar(mapping::raw_to_step(raw)),
+            Grid::Headset => mapping::raw_to_scalar(raw),
+        }
+    }
+
+    fn output_changed(&mut self, scalar: Option<f32>, clock: &impl Clock) -> Option<Command> {
+        self.last_wheel = None;
+        self.settle_at = None;
+        let Some(scalar) = scalar else {
+            self.following = false;
+            return None;
+        };
+        self.following = true;
+        self.windows = mapping::clean(scalar);
+        if !self.connected {
+            return None;
+        }
+        if self.grid == Grid::Headset {
+            self.settle_at = Some(clock.now().saturating_add(self.hold));
+        }
+        let wanted = mapping::scalar_to_raw(self.windows);
+        match self.hardware {
+            // Lower raw means louder: the slider asks for more than the
+            // device plays, so the slider comes down.
+            Some(hardware) if wanted < hardware => {
+                let position = self.position_of(hardware);
+                if mapping::same_position(self.windows, position) {
+                    return None;
+                }
+                self.windows = position;
+                Some(Command::Snap(position))
+            }
+            Some(hardware) if wanted == hardware => None,
+            // The device is louder than the slider, or its volume is not
+            // known: the device follows the slider.
+            _ => {
+                self.hardware = Some(wanted);
+                Some(Command::SetHardware(wanted))
+            }
         }
     }
 
@@ -212,6 +289,7 @@ impl Engine {
                 self.settle_at = None;
                 None
             }
+            Event::OutputChanged { .. } => None,
         }
     }
 
@@ -246,7 +324,7 @@ impl Engine {
                 self.hardware = None;
                 None
             }
-            Event::Tick => None,
+            Event::Tick | Event::OutputChanged { .. } => None,
         }
     }
 
@@ -573,6 +651,82 @@ mod tests {
         assert_eq!(engine.handle(Event::Tick, &clock), None);
     }
 
+    #[test]
+    fn nothing_is_touched_while_no_output_is_followed() {
+        let clock = FakeClock::new();
+        for grid in [Grid::Windows, Grid::Headset] {
+            let mut engine = Engine::with_grid(grid, HOLD, 0.5);
+            engine.handle(Event::DeviceConnected, &clock);
+            assert_eq!(
+                engine.handle(Event::OutputChanged { scalar: None }, &clock),
+                None
+            );
+            clock.advance(10_000);
+            for event in [
+                Event::Wheel { raw: 10 },
+                moved_to(0.9),
+                Event::Tick,
+                Event::DeviceLost,
+                Event::DeviceConnected,
+            ] {
+                assert_eq!(engine.handle(event, &clock), None, "{grid:?} {event:?}");
+            }
+            assert_eq!(engine.deadline(), None);
+        }
+    }
+
+    #[test]
+    fn a_louder_new_output_is_brought_down_to_the_device() {
+        let clock = FakeClock::new();
+        let mut engine = aligned(25, &clock);
+        let device = device_at(25);
+        engine.handle(Event::OutputChanged { scalar: None }, &clock);
+        // The new output's slider is at 100 %.
+        assert_eq!(
+            engine.handle(Event::OutputChanged { scalar: Some(1.0) }, &clock),
+            Some(Command::Snap(step_to_scalar(raw_to_step(device))))
+        );
+    }
+
+    #[test]
+    fn a_quieter_new_output_brings_the_device_down() {
+        let clock = FakeClock::new();
+        let mut engine = aligned(25, &clock);
+        assert_eq!(
+            engine.handle(Event::OutputChanged { scalar: Some(0.1) }, &clock),
+            Some(Command::SetHardware(scalar_to_raw(0.1)))
+        );
+    }
+
+    #[test]
+    fn the_wheel_is_remembered_while_paused() {
+        // Paused at 50 %, the wheel then goes quieter; the output that comes
+        // back at 50 % must come down to the wheel's level.
+        let clock = FakeClock::new();
+        let mut engine = aligned(25, &clock);
+        engine.handle(Event::OutputChanged { scalar: None }, &clock);
+        engine.handle(Event::Wheel { raw: 40 }, &clock);
+        assert_eq!(
+            engine.handle(Event::OutputChanged { scalar: Some(0.5) }, &clock),
+            Some(Command::Snap(step_to_scalar(raw_to_step(40))))
+        );
+    }
+
+    #[test]
+    fn an_output_followed_before_the_device_is_there_wins_at_connection() {
+        let clock = FakeClock::new();
+        let mut engine = Engine::new(HOLD, 0.5);
+        engine.handle(Event::OutputChanged { scalar: None }, &clock);
+        assert_eq!(
+            engine.handle(Event::OutputChanged { scalar: Some(0.3) }, &clock),
+            None
+        );
+        assert_eq!(
+            engine.handle(Event::DeviceConnected, &clock),
+            Some(Command::SetHardware(scalar_to_raw(0.3)))
+        );
+    }
+
     fn any_grid() -> impl Strategy<Value = Grid> {
         prop_oneof![Just(Grid::Windows), Just(Grid::Headset)]
     }
@@ -580,6 +734,8 @@ mod tests {
     fn any_event() -> impl Strategy<Value = Event> {
         prop_oneof![
             1 => Just(Event::Tick),
+            1 => proptest::option::of(0.0f32..=1.0)
+                .prop_map(|scalar| Event::OutputChanged { scalar }),
             4 => (0u8..=0x38).prop_map(|raw| Event::Wheel { raw }),
             4 => (proptest::num::f32::ANY, any::<bool>())
                 .prop_map(|(scalar, own)| Event::Windows { scalar, own }),
@@ -627,6 +783,26 @@ mod tests {
                     prop_assert_eq!(engine.handle(echo, &clock), None);
                     prop_assert_eq!(engine.handle(Event::Tick, &clock), None);
                 }
+            }
+        }
+
+        #[test]
+        fn following_a_new_output_never_makes_anything_louder(
+            grid in any_grid(),
+            device in 0u8..=0x38,
+            slider in 0.0f32..=1.0,
+        ) {
+            let clock = FakeClock::new();
+            let mut engine = Engine::with_grid(grid, HOLD, raw_to_scalar(device));
+            engine.handle(Event::DeviceConnected, &clock);
+            engine.handle(Event::OutputChanged { scalar: None }, &clock);
+            clock.advance(5_000);
+            match engine.handle(Event::OutputChanged { scalar: Some(slider) }, &clock) {
+                // Higher raw means quieter.
+                Some(Command::SetHardware(raw)) => prop_assert!(raw > device),
+                Some(Command::Snap(scalar)) => prop_assert!(scalar < slider),
+                Some(Command::SetWindows(_)) => prop_assert!(false, "indicator shown"),
+                None => {}
             }
         }
 
