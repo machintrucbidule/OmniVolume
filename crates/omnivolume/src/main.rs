@@ -31,6 +31,7 @@ use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
 use omnivolume_win::instance::SingleInstance;
 use omnivolume_win::keys::{self, VolumeKey};
+use omnivolume_win::output_watch::OutputWatch;
 use omnivolume_win::startup;
 use omnivolume_win::tray::{MenuItem, Status, Tray};
 
@@ -65,7 +66,11 @@ enum Message {
     Windows {
         scalar: f32,
         own: bool,
+        /// Which followed output this comes from; see `attach`.
+        output: u32,
     },
+    /// The default Windows output is another one, or none.
+    OutputChanged,
     Wheel(u8),
     Connected {
         command_path: String,
@@ -97,13 +102,15 @@ impl Hardware for DeviceVolume {
     }
 }
 
-struct Slider<'a> {
-    watcher: &'a Watcher,
+/// The slider of the followed output; `watcher` is `None` while no output
+/// is followed.
+struct Slider {
+    watcher: Option<Watcher>,
     grid: Grid,
     dry_run: bool,
 }
 
-impl WindowsVolume for Slider<'_> {
+impl WindowsVolume for Slider {
     type Error = String;
 
     /// Moves the slider and makes Windows show its volume indicator, as it
@@ -112,9 +119,9 @@ impl WindowsVolume for Slider<'_> {
     /// grid the key may not land exactly on the target; the engine then
     /// corrects the slider once it is quiet.
     fn set_scalar(&mut self, scalar: f32) -> Result<(), String> {
-        if self.dry_run {
+        let Some(watcher) = self.watcher.as_ref().filter(|_| !self.dry_run) else {
             return Ok(());
-        }
+        };
         let (start, key) = match self.grid {
             Grid::Windows => {
                 let target = mapping::scalar_to_step(scalar);
@@ -132,19 +139,15 @@ impl WindowsVolume for Slider<'_> {
                 }
             }
         };
-        self.watcher
-            .set_scalar(start)
-            .map_err(|err| err.to_string())?;
+        watcher.set_scalar(start).map_err(|err| err.to_string())?;
         keys::press(key).map_err(|err| err.to_string())
     }
 
     fn snap(&mut self, scalar: f32) -> Result<(), String> {
-        if self.dry_run {
+        let Some(watcher) = self.watcher.as_ref().filter(|_| !self.dry_run) else {
             return Ok(());
-        }
-        self.watcher
-            .set_scalar(scalar)
-            .map_err(|err| err.to_string())
+        };
+        watcher.set_scalar(scalar).map_err(|err| err.to_string())
     }
 }
 
@@ -345,6 +348,77 @@ fn next(rx: &Receiver<Message>, deadline: Option<Millis>, clock: MonotonicClock)
     }
 }
 
+/// Whether an output is one of the headset's, going by its name.
+fn is_headset_output(name: &str) -> bool {
+    let name = name.to_lowercase();
+    ["steelseries", "sonar", "arctis"]
+        .iter()
+        .any(|word| name.contains(word))
+}
+
+/// What the default Windows output turned out to be.
+struct Output {
+    /// Present only when the output is followed.
+    watcher: Option<Watcher>,
+    /// For the status lines.
+    label: String,
+    /// Slider position of a followed output.
+    scalar: Option<f32>,
+}
+
+/// Looks at the default Windows output and starts following it when it is
+/// one of the headset's. `generation` tags the volume changes it reports,
+/// so that those of an output followed earlier can be told apart.
+fn attach(generation: u32, tx: &Sender<Message>) -> Output {
+    let notify = tx.clone();
+    let watcher = Watcher::default_render(move |change| {
+        // The receiver only goes away when the program ends.
+        let _ = notify.send(Message::Windows {
+            scalar: change.scalar,
+            own: change.own,
+            output: generation,
+        });
+    });
+    let none = |label: String| Output {
+        watcher: None,
+        label,
+        scalar: None,
+    };
+    let watcher = match watcher {
+        Ok(watcher) => watcher,
+        Err(err) => {
+            println!("no default output: {err}");
+            return none("none".to_owned());
+        }
+    };
+    let name = watcher.name().unwrap_or("<unnamed>").to_owned();
+    // Endpoint names end with the driver's name in parentheses, which
+    // only makes the menu wide.
+    let short = name.split(" (").next().unwrap_or(&name).to_owned();
+    if !is_headset_output(&name) {
+        return none(format!("{short} (not followed)"));
+    }
+    match watcher.scalar() {
+        Ok(scalar) => Output {
+            watcher: Some(watcher),
+            label: short,
+            scalar: Some(scalar),
+        },
+        Err(err) => {
+            println!("output volume not readable: {err}");
+            none(format!("{short} (not readable)"))
+        }
+    }
+}
+
+fn status_text(device: &str, dry_run: bool, output: &str, problem: Option<&String>) -> String {
+    let mode = if dry_run { " (dry run)" } else { "" };
+    let problem = problem
+        .map(|problem| format!("\nSettings: {problem}"))
+        .unwrap_or_default();
+    format!("{device}{mode}\nOutput: {output}{problem}")
+}
+
 fn run(
     dry_run: bool,
     status: &Status,
@@ -356,53 +430,57 @@ fn run(
     status.set_items(menu_items(grid));
     let clock = MonotonicClock(Instant::now());
 
-    let notify = tx.clone();
-    let watcher = Watcher::default_render(move |change| {
+    let mut generation: u32 = 0;
+    let Output {
+        watcher,
+        label: mut output,
+        scalar,
+    } = attach(generation, &tx);
+    let changed = tx.clone();
+    // Kept until the end: dropping it would stop the notifications.
+    let output_watch = OutputWatch::new(move || {
         // The receiver only goes away when the program ends.
-        let _ = notify.send(Message::Windows {
-            scalar: change.scalar,
-            own: change.own,
-        });
-    })
-    .map_err(|err| err.to_string())?;
-    let windows = watcher.scalar().map_err(|err| err.to_string())?;
+        let _ = changed.send(Message::OutputChanged);
+    });
+    if let Err(err) = &output_watch {
+        println!("output changes will not be noticed: {err}");
+    }
 
-    let endpoint = watcher.name().unwrap_or("<unnamed endpoint>").to_owned();
-    let mode = if dry_run { " (dry run)" } else { "" };
-    // Endpoint names end with the driver's name in parentheses, which
-    // only makes the menu wide.
-    let output = endpoint.split(" (").next().unwrap_or(&endpoint);
     let mut device = "Headset not found";
-    let show = |device: &str, problem: &Option<String>| {
-        let problem = problem
-            .as_ref()
-            .map(|problem| format!("\nSettings: {problem}"))
-            .unwrap_or_default();
-        status.set(&format!("{device}{mode}\nOutput: {output}{problem}"));
-    };
-    show(device, &config_problem);
-    println!("following: {endpoint}");
+    status.set(&status_text(
+        device,
+        dry_run,
+        &output,
+        config_problem.as_ref(),
+    ));
+    println!("output: {output}");
     println!("slider grid: {grid:?}");
     if let Some(problem) = &config_problem {
         println!("settings ignored, defaults used: {problem}");
     }
-    println!(
-        "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
-        percent(windows)
-    );
+    if let Some(scalar) = scalar {
+        println!(
+            "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
+            percent(scalar)
+        );
+    }
     if dry_run {
         println!("DRY RUN: nothing is sent to the device, the Windows slider is not moved");
     }
 
-    let engine = Engine::with_grid(grid, HOLD_MS, windows);
+    let engine = Engine::with_grid(grid, HOLD_MS, scalar.unwrap_or(0.0));
     let slider = Slider {
-        watcher: &watcher,
+        watcher,
         grid,
         dry_run,
     };
     let mut controller = Controller::new(engine, slider, clock);
+    if scalar.is_none() {
+        controller.output_changed(None);
+    }
 
-    thread::spawn(move || device_thread(&tx, clock));
+    let device_tx = tx.clone();
+    thread::spawn(move || device_thread(&device_tx, clock));
 
     loop {
         let message = match next(rx, controller.deadline(), clock) {
@@ -451,11 +529,37 @@ fn run(
                 controller.set_grid(grid);
                 controller.windows_mut().grid = grid;
                 status.set_items(menu_items(grid));
-                show(device, &config_problem);
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                ));
                 println!("slider grid: {grid:?}");
                 continue;
             }
-            Message::Windows { scalar, own } => (
+            Message::OutputChanged => {
+                generation = generation.wrapping_add(1);
+                // The previous output is let go of before the new one is
+                // looked at.
+                controller.windows_mut().watcher = None;
+                let attached = attach(generation, &tx);
+                controller.windows_mut().watcher = attached.watcher;
+                output = attached.label;
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                ));
+                (
+                    format!("output: {output}"),
+                    controller.output_changed(attached.scalar),
+                )
+            }
+            // Late news from an output that is no longer followed.
+            Message::Windows { output: from, .. } if from != generation => continue,
+            Message::Windows { scalar, own, .. } => (
                 format!(
                     "Windows slider {}{}",
                     percent(scalar),
@@ -473,13 +577,23 @@ fn run(
                         Err(err) => {
                             println!("device found but not writable: {err}");
                             device = "Headset not writable";
-                            show(device, &config_problem);
+                            status.set(&status_text(
+                                device,
+                                dry_run,
+                                &output,
+                                config_problem.as_ref(),
+                            ));
                             continue;
                         }
                     }
                 };
                 device = "Headset connected";
-                show(device, &config_problem);
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                ));
                 (
                     "device connected".to_owned(),
                     controller.device_connected(DeviceVolume(writer)),
@@ -487,7 +601,12 @@ fn run(
             }
             Message::Lost(reason) => {
                 device = "Headset not found";
-                show(device, &config_problem);
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                ));
                 (format!("device lost ({reason})"), controller.device_lost())
             }
         };
