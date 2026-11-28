@@ -98,6 +98,17 @@ impl Engine {
         self.settle_at
     }
 
+    /// Changes where the slider is placed, from now on. Nothing moves at
+    /// once; on the headset grid the slider is brought to the exact position
+    /// of the hardware value after the hold time.
+    pub fn set_grid(&mut self, grid: Grid, clock: &impl Clock) {
+        self.grid = grid;
+        self.settle_at = match grid {
+            Grid::Headset if self.connected => Some(clock.now().saturating_add(self.hold)),
+            Grid::Headset | Grid::Windows => None,
+        };
+    }
+
     pub fn handle(&mut self, event: Event, clock: &impl Clock) -> Option<Command> {
         match self.grid {
             Grid::Windows => self.handle_on_windows_grid(event, clock),
@@ -528,6 +539,38 @@ mod tests {
             engine.handle(moved_to(raw_to_scalar(30) + 0.002), &clock),
             None
         );
+    }
+
+    #[test]
+    fn switching_to_the_headset_grid_brings_the_slider_to_the_exact_position() {
+        let clock = FakeClock::new();
+        // Slider on 60 %, device on the value that goes with it.
+        let mut engine = aligned(30, &clock);
+        let device = device_at(30);
+        engine.set_grid(Grid::Headset, &clock);
+        clock.advance(HOLD);
+        // The device is not touched: only the slider moves, by a hair.
+        assert_eq!(
+            engine.handle(Event::Tick, &clock),
+            Some(Command::Snap(raw_to_scalar(device)))
+        );
+        // And from then on every wheel notch moves the slider.
+        assert_eq!(
+            engine.handle(Event::Wheel { raw: device + 1 }, &clock),
+            Some(Command::SetWindows(raw_to_scalar(device + 1)))
+        );
+    }
+
+    #[test]
+    fn switching_back_to_the_windows_grid_cancels_the_pending_correction() {
+        let clock = FakeClock::new();
+        let mut engine = resting(28, &clock);
+        engine.handle(moved_to(0.508), &clock);
+        assert!(engine.deadline().is_some());
+        engine.set_grid(Grid::Windows, &clock);
+        assert_eq!(engine.deadline(), None);
+        clock.advance(HOLD);
+        assert_eq!(engine.handle(Event::Tick, &clock), None);
     }
 
     fn any_grid() -> impl Strategy<Value = Grid> {

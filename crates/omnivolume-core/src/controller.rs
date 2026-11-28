@@ -3,6 +3,7 @@
 
 use std::fmt::Display;
 
+use crate::mapping::Grid;
 use crate::sync::{Clock, Command, Engine, Event};
 
 /// Port to the device's volume.
@@ -81,6 +82,16 @@ impl<H: Hardware, W: WindowsVolume, C: Clock> Controller<H, W, C> {
     /// When [`Self::tick`] should next be called, on the injected clock.
     pub fn deadline(&self) -> Option<crate::sync::Millis> {
         self.engine.deadline()
+    }
+
+    /// Changes where the slider is placed, from now on.
+    pub fn set_grid(&mut self, grid: Grid) {
+        self.engine.set_grid(grid, &self.clock);
+    }
+
+    /// The Windows port, for settings that live on the caller's side.
+    pub fn windows_mut(&mut self) -> &mut W {
+        &mut self.windows
     }
 
     pub fn tick(&mut self) -> Outcome {

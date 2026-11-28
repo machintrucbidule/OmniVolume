@@ -30,11 +30,16 @@ use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
 use omnivolume_win::keys::{self, VolumeKey};
-use omnivolume_win::tray::{Status, Tray};
+use omnivolume_win::tray::{MenuItem, Status, Tray};
 
 const APP_NAME: &str = "OmniVolume";
 /// Identifier of the program icon in `OmniVolume.rc`.
 const ICON_RESOURCE: u16 = 1;
+
+// Menu commands.
+const MENU_GRID_WINDOWS: u16 = 1;
+const MENU_GRID_HEADSET: u16 = 2;
+const MENU_OPEN_SETTINGS: u16 = 3;
 
 const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
@@ -52,9 +57,16 @@ const USAGE: &str = "usage: OmniVolume [--console | --dry-run]
   --dry-run     observe and print what would be done, change nothing";
 
 enum Message {
-    Windows { scalar: f32, own: bool },
+    /// A line of the icon's menu was clicked.
+    Menu(u16),
+    Windows {
+        scalar: f32,
+        own: bool,
+    },
     Wheel(u8),
-    Connected { command_path: String },
+    Connected {
+        command_path: String,
+    },
     Lost(String),
 }
 
@@ -262,6 +274,39 @@ fn load_config(dry_run: bool) -> (Config, Option<String>) {
     }
 }
 
+/// Writes the settings file. Returns the reason when it could not.
+fn save_config(config: &Config) -> Option<String> {
+    let Some(path) = config_path() else {
+        return Some("APPDATA is not set".to_owned());
+    };
+    path.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&path, config::render(config)))
+        .err()
+        .map(|err| format!("config.toml not saved: {err}"))
+}
+
+fn menu_items(grid: Grid) -> Vec<MenuItem> {
+    let item = |id, label: &str, checked| MenuItem {
+        id,
+        label: label.to_owned(),
+        checked,
+    };
+    vec![
+        item(
+            MENU_GRID_WINDOWS,
+            "Slider on even percentages",
+            grid == Grid::Windows,
+        ),
+        item(
+            MENU_GRID_HEADSET,
+            "Slider on headset levels",
+            grid == Grid::Headset,
+        ),
+        item(MENU_OPEN_SETTINGS, "Open settings file", false),
+    ]
+}
+
 enum Next {
     Message(Message),
     Tick,
@@ -282,11 +327,16 @@ fn next(rx: &Receiver<Message>, deadline: Option<Millis>, clock: MonotonicClock)
     }
 }
 
-fn run(dry_run: bool, status: &Status) -> Result<(), String> {
-    let (config, config_problem) = load_config(dry_run);
-    let grid = config.slider_grid;
+fn run(
+    dry_run: bool,
+    status: &Status,
+    tx: Sender<Message>,
+    rx: &Receiver<Message>,
+) -> Result<(), String> {
+    let (mut config, mut config_problem) = load_config(dry_run);
+    let mut grid = config.slider_grid;
+    status.set_items(menu_items(grid));
     let clock = MonotonicClock(Instant::now());
-    let (tx, rx) = mpsc::channel();
 
     let notify = tx.clone();
     let watcher = Watcher::default_render(move |change| {
@@ -304,12 +354,15 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
     // Endpoint names end with the driver's name in parentheses, which
     // only makes the menu wide.
     let output = endpoint.split(" (").next().unwrap_or(&endpoint);
-    let problem = config_problem
-        .as_ref()
-        .map(|problem| format!("\nSettings ignored: {problem}"))
-        .unwrap_or_default();
-    let show = |device: &str| status.set(&format!("{device}{mode}\nOutput: {output}{problem}"));
-    show("Headset not found");
+    let mut device = "Headset not found";
+    let show = |device: &str, problem: &Option<String>| {
+        let problem = problem
+            .as_ref()
+            .map(|problem| format!("\nSettings: {problem}"))
+            .unwrap_or_default();
+        status.set(&format!("{device}{mode}\nOutput: {output}{problem}"));
+    };
+    show(device, &config_problem);
     println!("following: {endpoint}");
     println!("slider grid: {grid:?}");
     if let Some(problem) = &config_problem {
@@ -334,7 +387,7 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
     thread::spawn(move || device_thread(&tx, clock));
 
     loop {
-        let message = match next(&rx, controller.deadline(), clock) {
+        let message = match next(rx, controller.deadline(), clock) {
             Next::Message(message) => message,
             Next::Tick => {
                 if let Some(action) = describe(&controller.tick(), dry_run) {
@@ -346,6 +399,29 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
             Next::Closed => break,
         };
         let (what, outcome) = match message {
+            Message::Menu(MENU_OPEN_SETTINGS) => {
+                if let Some(path) = config_path()
+                    && let Err(err) = std::process::Command::new("notepad.exe").arg(path).spawn()
+                {
+                    println!("settings file not opened: {err}");
+                }
+                continue;
+            }
+            Message::Menu(command) => {
+                grid = match command {
+                    MENU_GRID_WINDOWS => Grid::Windows,
+                    MENU_GRID_HEADSET => Grid::Headset,
+                    _ => continue,
+                };
+                config.slider_grid = grid;
+                config_problem = if dry_run { None } else { save_config(&config) };
+                controller.set_grid(grid);
+                controller.windows_mut().grid = grid;
+                status.set_items(menu_items(grid));
+                show(device, &config_problem);
+                println!("slider grid: {grid:?}");
+                continue;
+            }
             Message::Windows { scalar, own } => (
                 format!(
                     "Windows slider {}{}",
@@ -363,19 +439,22 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
                         Ok(writer) => Some(writer),
                         Err(err) => {
                             println!("device found but not writable: {err}");
-                            show("Headset not writable");
+                            device = "Headset not writable";
+                            show(device, &config_problem);
                             continue;
                         }
                     }
                 };
-                show("Headset connected");
+                device = "Headset connected";
+                show(device, &config_problem);
                 (
                     "device connected".to_owned(),
                     controller.device_connected(DeviceVolume(writer)),
                 )
             }
             Message::Lost(reason) => {
-                show("Headset not found");
+                device = "Headset not found";
+                show(device, &config_problem);
                 (format!("device lost ({reason})"), controller.device_lost())
             }
         };
@@ -406,7 +485,13 @@ fn main() -> ExitCode {
         console::attach_parent();
     }
 
-    let (tray, status) = match Tray::new(APP_NAME, ICON_RESOURCE, "Starting") {
+    let (tx, rx) = mpsc::channel();
+    let menu = tx.clone();
+    let on_command = move |id| {
+        // The receiver only goes away when the program ends.
+        let _ = menu.send(Message::Menu(id));
+    };
+    let (tray, status) = match Tray::new(APP_NAME, ICON_RESOURCE, "Starting", on_command) {
         Ok(created) => created,
         Err(err) => {
             eprintln!("error: {err}");
@@ -416,7 +501,7 @@ fn main() -> ExitCode {
     thread::spawn(move || {
         // The sync loop only returns on a failure; the icon stays, so that
         // the reason can be read from it.
-        if let Err(err) = run(dry_run, &status) {
+        if let Err(err) = run(dry_run, &status, tx, &rx) {
             eprintln!("error: {err}");
             status.set(&format!(
                 "Stopped
