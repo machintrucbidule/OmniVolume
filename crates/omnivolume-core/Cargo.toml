@@ -1,0 +1,18 @@
+[package]
+name = "omnivolume-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Typed errors.
+thiserror = "2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# Property tests for the mapping and the loop prevention only. Default
+# features are off to leave out process forking and timeouts, unused here.
+proptest = { version = "1", default-features = false, features = ["std"] }

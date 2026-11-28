@@ -1,0 +1,9 @@
+//! Windows bindings. This is the only crate allowed to contain `unsafe`, and
+//! only inside the modules that explicitly opt in.
+#![deny(unsafe_code)]
+
+pub mod audio;
+pub mod audio_watch;
+pub mod hid;
+pub mod hid_out;
+pub mod keys;

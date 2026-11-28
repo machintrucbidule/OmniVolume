@@ -1,0 +1,3 @@
+# LF everywhere, whatever the machine's autocrlf setting. Shell scripts are
+# run by Git's sh on Windows, where CRLF would break them.
+* text=auto eol=lf

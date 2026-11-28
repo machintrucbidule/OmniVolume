@@ -1,0 +1,65 @@
+[package]
+name = "omnivolume-win"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Typed errors for the library side.
+thiserror = "2"
+
+# Raw Win32 bindings, chosen over a HID wrapper crate so that the access mask
+# of every device handle is under our control (enumeration opens with no
+# access rights at all) and nothing is compiled beyond what is used.
+# Features, each strictly required:
+#   Win32_Foundation                        HANDLE, CloseHandle, GetLastError
+#   Win32_Devices_HumanInterfaceDevice      HidD_*/HidP_* (attributes, caps, strings)
+#   Win32_Devices_DeviceAndDriverInstallation  CM_Get_Device_Interface_List*
+#   Win32_Storage_FileSystem                CreateFileW
+#   Win32_Security                          gates CreateFileW (SECURITY_ATTRIBUTES)
+#   Win32_System_IO                         gates ReadFile (OVERLAPPED)
+#   Win32_UI_Input_KeyboardAndMouse         SendInput (volume key, for the on-screen indicator)
+[dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_UI_Input_KeyboardAndMouse",
+]
+
+# COM bindings for the audio endpoint API, which windows-sys cannot express
+# (it has no COM interfaces). Features, each strictly required:
+#   Win32_Media_Audio                   IMMDeviceEnumerator, IMMDevice, IMMEndpoint
+#   Win32_Media_Audio_Endpoints         IAudioEndpointVolume
+#   Win32_System_Com                    CoInitializeEx, CoCreateInstance, CoTaskMemFree
+#   Win32_System_Com_StructuredStorage  PROPVARIANT; gates IMMDevice::Activate
+#   Win32_System_Variant                gates IMMDevice::Activate and GetValue
+#   Win32_UI_Shell_PropertiesSystem     IPropertyStore (endpoint names)
+#   Win32_Devices_FunctionDiscovery     PKEY_Device_FriendlyName and siblings
+#   Win32_Foundation                    PROPERTYKEY
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+]
+
+# The `#[implement]` macro used for the volume-change callback expands to
+# paths rooted at `windows_core`, so the crate must be a direct dependency.
+# It is already part of the build through `windows`.
+[dependencies.windows-core]
+version = "0.62"
+
+[lints]
+workspace = true

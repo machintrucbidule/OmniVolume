@@ -1,0 +1,276 @@
+//! Proof of concept: keeps the Windows default output volume and the
+//! headset's hardware volume in step, in both directions.
+//!
+//! Thin wiring only. Three threads, all blocked while nothing happens:
+//! the device reader, the Windows notification thread (owned by the system)
+//! and this main loop, which waits on a channel fed by the other two.
+#![forbid(unsafe_code)]
+
+use std::process::ExitCode;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
+use omnivolume_core::mapping;
+use omnivolume_core::protocol::{self, InputEvent};
+use omnivolume_core::reconnect::Reconnect;
+use omnivolume_core::sync::{Clock, Engine, Millis};
+use omnivolume_win::audio_watch::Watcher;
+use omnivolume_win::hid::{self, Reader};
+use omnivolume_win::hid_out::Writer;
+use omnivolume_win::keys::{self, VolumeKey};
+
+const VENDOR_ID: u16 = 0x1038;
+const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
+const EVENT_USAGE_PAGE: u16 = 0xFF00;
+
+/// Windows changes are ignored this long after a wheel movement.
+const HOLD_MS: Millis = 250;
+const RETRY_SHORTEST_MS: Millis = 1_000;
+const RETRY_LONGEST_MS: Millis = 30_000;
+
+const USAGE: &str = "usage: omnivolume [--dry-run]
+  --dry-run     observe and print what would be done, change nothing";
+
+enum Message {
+    Windows { scalar: f32, own: bool },
+    Wheel(u8),
+    Connected { command_path: String },
+    Lost(String),
+}
+
+#[derive(Clone, Copy)]
+struct MonotonicClock(Instant);
+
+impl Clock for MonotonicClock {
+    fn now(&self) -> Millis {
+        Millis::try_from(self.0.elapsed().as_millis()).unwrap_or(Millis::MAX)
+    }
+}
+
+/// The device's volume; `None` in dry-run mode, where nothing is sent.
+struct DeviceVolume(Option<Writer>);
+
+impl Hardware for DeviceVolume {
+    type Error = String;
+
+    fn set_volume(&mut self, raw: u8) -> Result<(), String> {
+        let report = protocol::encode_set_volume(raw).map_err(|err| err.to_string())?;
+        match &self.0 {
+            Some(writer) => writer.send(&report).map_err(|err| err.to_string()),
+            None => Ok(()),
+        }
+    }
+}
+
+struct Slider<'a> {
+    watcher: &'a Watcher,
+    dry_run: bool,
+}
+
+impl WindowsVolume for Slider<'_> {
+    type Error = String;
+
+    /// Moves the slider and makes Windows show its volume indicator, as it
+    /// does for the keyboard: the slider is placed one step away from the
+    /// target, then a volume key press covers the last step.
+    fn set_scalar(&mut self, scalar: f32) -> Result<(), String> {
+        if self.dry_run {
+            return Ok(());
+        }
+        let target = mapping::scalar_to_step(scalar);
+        let (start, key) = if target > 0 {
+            (target - 1, VolumeKey::Up)
+        } else {
+            (1, VolumeKey::Down)
+        };
+        self.watcher
+            .set_scalar(mapping::step_to_scalar(start))
+            .map_err(|err| err.to_string())?;
+        keys::press(key).map_err(|err| err.to_string())
+    }
+}
+
+/// Opens the event collection for reading and returns it with the path of
+/// the command collection.
+fn connect() -> Result<(Reader, String), String> {
+    let mut command_path = None;
+    let mut events = None;
+    for interface in hid::enumerate().map_err(|err| err.to_string())? {
+        let Ok(info) = interface.info else { continue };
+        if info.vendor_id != VENDOR_ID {
+            continue;
+        }
+        let Ok(caps) = info.caps else { continue };
+        match caps.usage_page {
+            COMMAND_USAGE_PAGE => command_path = Some(interface.path),
+            EVENT_USAGE_PAGE => events = Some((interface.path, caps.input_report_len)),
+            _ => {}
+        }
+    }
+    let (Some(command_path), Some((event_path, input_report_len))) = (command_path, events) else {
+        return Err("device not found".to_owned());
+    };
+    let reader = Reader::open(&event_path, input_report_len).map_err(|err| err.to_string())?;
+    Ok((reader, command_path))
+}
+
+/// Forwards wheel movements until the device stops answering. Returns the
+/// reason, or `None` when the main loop is gone.
+fn forward_wheel(mut reader: Reader, tx: &Sender<Message>) -> Option<String> {
+    loop {
+        match reader.read() {
+            Ok(report) => {
+                if let Ok(InputEvent::Volume { raw }) = protocol::decode_input(report)
+                    && tx.send(Message::Wheel(raw)).is_err()
+                {
+                    return None;
+                }
+            }
+            Err(err) => return Some(err.to_string()),
+        }
+    }
+}
+
+fn device_thread(tx: &Sender<Message>, clock: MonotonicClock) {
+    let mut reconnect = Reconnect::new(RETRY_SHORTEST_MS, RETRY_LONGEST_MS, clock.now());
+    loop {
+        // Only ever waits while the device is away.
+        if let Some(wait) = reconnect.wait(clock.now())
+            && wait > 0
+        {
+            thread::sleep(Duration::from_millis(wait));
+        }
+        match connect() {
+            Ok((reader, command_path)) => {
+                reconnect.opened();
+                if tx.send(Message::Connected { command_path }).is_err() {
+                    return;
+                }
+                let Some(reason) = forward_wheel(reader, tx) else {
+                    return;
+                };
+                if tx.send(Message::Lost(reason)).is_err() {
+                    return;
+                }
+                reconnect.failed(clock.now());
+            }
+            Err(_) => reconnect.failed(clock.now()),
+        }
+    }
+}
+
+fn percent(scalar: f32) -> String {
+    format!("{:.0} %", scalar * 100.0)
+}
+
+fn describe(outcome: &Outcome, dry_run: bool) -> Option<String> {
+    let would = if dry_run { "would set" } else { "set" };
+    match outcome {
+        Outcome::Nothing => None,
+        Outcome::WindowsSet(scalar) => {
+            Some(format!("{would} Windows slider to {}", percent(*scalar)))
+        }
+        Outcome::HardwareSet(raw) => Some(format!("{would} device volume to {raw}")),
+        Outcome::WindowsFailed(err) => Some(format!("FAILED to set Windows slider: {err}")),
+        Outcome::HardwareFailed(err) => Some(format!(
+            "FAILED to set device volume, device dropped: {err}"
+        )),
+    }
+}
+
+fn run(dry_run: bool) -> Result<(), String> {
+    let clock = MonotonicClock(Instant::now());
+    let (tx, rx) = mpsc::channel();
+
+    let notify = tx.clone();
+    let watcher = Watcher::default_render(move |change| {
+        // The receiver only goes away when the program ends.
+        let _ = notify.send(Message::Windows {
+            scalar: change.scalar,
+            own: change.own,
+        });
+    })
+    .map_err(|err| err.to_string())?;
+    let windows = watcher.scalar().map_err(|err| err.to_string())?;
+
+    println!(
+        "following: {}",
+        watcher.name().unwrap_or("<unnamed endpoint>")
+    );
+    println!(
+        "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
+        percent(windows)
+    );
+    if dry_run {
+        println!("DRY RUN: nothing is sent to the device, the Windows slider is not moved");
+    }
+
+    let engine = Engine::new(HOLD_MS, windows);
+    let slider = Slider {
+        watcher: &watcher,
+        dry_run,
+    };
+    let mut controller = Controller::new(engine, slider, clock);
+
+    thread::spawn(move || device_thread(&tx, clock));
+
+    for message in rx {
+        let (what, outcome) = match message {
+            Message::Windows { scalar, own } => (
+                format!(
+                    "Windows slider {}{}",
+                    percent(scalar),
+                    if own { " (own change)" } else { "" }
+                ),
+                controller.windows_changed(scalar, own),
+            ),
+            Message::Wheel(raw) => (format!("wheel {raw}"), controller.wheel(raw)),
+            Message::Connected { command_path } => {
+                let writer = if dry_run {
+                    None
+                } else {
+                    match Writer::open(&command_path) {
+                        Ok(writer) => Some(writer),
+                        Err(err) => {
+                            println!("device found but not writable: {err}");
+                            continue;
+                        }
+                    }
+                };
+                (
+                    "device connected".to_owned(),
+                    controller.device_connected(DeviceVolume(writer)),
+                )
+            }
+            Message::Lost(reason) => (format!("device lost ({reason})"), controller.device_lost()),
+        };
+        let stamp = clock.0.elapsed().as_secs_f64();
+        match describe(&outcome, dry_run) {
+            Some(action) => println!("[{stamp:9.3}] {what} -> {action}"),
+            None => println!("[{stamp:9.3}] {what}"),
+        }
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let dry_run = match args.as_slice() {
+        [] => false,
+        ["--dry-run"] => true,
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(dry_run) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

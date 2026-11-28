@@ -1,0 +1,13 @@
+# Build output
+/target/
+
+# Assistant tooling: instructions, commands, session state (never versioned)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Raw or personal material: USB captures, raw logs, reports, test books,
+# session notes, tracking file, privacy patterns
+/local/
+*.pcapng
+*.pcap

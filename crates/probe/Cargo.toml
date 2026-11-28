@@ -1,0 +1,15 @@
+[package]
+name = "probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+omnivolume-core = { path = "../omnivolume-core" }
+omnivolume-win = { path = "../omnivolume-win" }
+# Typed errors for the `send` command.
+thiserror = "2"
+
+[lints]
+workspace = true

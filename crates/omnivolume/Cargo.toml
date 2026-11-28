@@ -1,0 +1,13 @@
+[package]
+name = "omnivolume"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+omnivolume-core = { path = "../omnivolume-core" }
+omnivolume-win = { path = "../omnivolume-win" }
+
+[lints]
+workspace = true

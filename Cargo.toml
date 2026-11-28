@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/omnivolume",
+    "crates/omnivolume-core",
+    "crates/omnivolume-win",
+    "crates/probe",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Clippy runs with `-D warnings`, so every "warn" below is a hard error.
+# Default lints stay on. The extra lints are a deliberately short list, each
+# chosen because it catches a defect that would otherwise stay silent here.
+[workspace.lints.clippy]
+# No panicking shortcuts outside tests (see clippy.toml for the test exemption):
+# errors must be typed and propagated.
+unwrap_used = "warn"
+expect_used = "warn"
+# Volume/gain mapping and HID byte decoding convert between integer and float
+# widths; a lossy or sign-changing `as` cast would corrupt a level silently.
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+# Nobody reviews the FFI by hand: every unsafe block must state why it is sound.
+undocumented_unsafe_blocks = "warn"
