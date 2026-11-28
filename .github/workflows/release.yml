@@ -1,0 +1,51 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the executable and publishes it with
+# its SHA-256, which the program checks before installing an update.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Check that the tag matches the version
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | python -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name'] == 'omnivolume'))")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version $version" >&2
+            exit 1
+          fi
+      - name: Tests
+        run: cargo test --workspace
+      - name: Build
+        run: cargo build --release --locked -p omnivolume
+      - name: Checksum
+        shell: bash
+        run: |
+          cd target/release
+          sha256sum OmniVolume.exe > OmniVolume.exe.sha256
+          cat OmniVolume.exe.sha256
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            target/release/OmniVolume.exe \
+            target/release/OmniVolume.exe.sha256 \
+            --title "OmniVolume ${GITHUB_REF_NAME#v}" \
+            --notes "See CHANGELOG.md for what changed." \
+            --verify-tag

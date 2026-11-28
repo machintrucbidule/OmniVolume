@@ -1,0 +1,171 @@
+# Specification
+
+What OmniVolume must do, and how each point is checked.
+
+A requirement is checked by an automated test of the `omnivolume-core`
+library (named below, run with `cargo test -p omnivolume-core`), or by hand
+on the real headset. Hand checks were done on an Arctis Nova Pro Omni on
+2026-11-28; they are not repeated automatically, so a change to the code they
+cover calls for doing them again. "Not verified" means exactly that.
+
+## Synchronisation
+
+**R1. A wheel movement moves the Windows slider.**
+Tests: `sync::wheel_movement_puts_the_slider_on_an_even_percentage`,
+`controller::each_side_is_driven_through_its_port`. By hand: both wheels.
+
+**R2. A change of the Windows slider, by key or by mouse, sets the hardware
+volume.**
+Tests: `sync::every_key_press_is_written_to_the_device`,
+`mapping::every_keyboard_step_changes_the_device`. By hand: keys, held key,
+mouse drag.
+
+**R3. Neither side can make the other oscillate.** Three independent guards:
+the program's own slider changes are flagged and ignored; Windows changes are
+ignored for 250 ms after a wheel movement; a Windows change that matches the
+hardware value already set does nothing.
+Tests: `sync::own_windows_change_is_ignored`,
+`sync::stale_windows_notification_cannot_fight_the_wheel`,
+`sync::windows_changes_count_again_once_the_hold_is_over`,
+`sync::windows_change_that_stays_on_the_same_position_sends_nothing`, and
+the property `sync::an_unflagged_echo_of_any_command_ends_the_exchange`,
+which covers every grid and every curve. By hand: fast wheel, held keys.
+
+**R4. No value outside the hardware range (`0x00` to `0x38`) is ever sent.**
+Tests: property `sync::no_sequence_of_events_writes_outside_the_device_range`,
+`mapping::results_are_always_in_range`,
+`mapping::garbage_scalars_are_brought_back_into_range`,
+`protocol::set_volume_accepts_both_ends_and_refuses_beyond_the_quietest`,
+`protocol::set_volume_matches_the_layout_confirmed_on_the_device`.
+
+**R5. The wheel is read as an absolute value, never by counting reports.**
+Tests: `protocol::captured_reports_decode_to_the_observed_events`,
+`protocol::truncated_reports_are_errors_not_a_default_volume`,
+`protocol::report_from_another_collection_is_rejected`.
+
+**R6. When the headset connects, the Windows slider is applied to it.**
+Test: `sync::connecting_applies_the_windows_volume_to_the_device`.
+
+## Slider grid
+
+**R7. On even percentages, the program only ever places the slider on a
+multiple of 2 %.**
+Tests: property `sync::the_slider_is_only_ever_placed_on_an_even_percentage`,
+`mapping::wheel_values_land_on_even_percentages`,
+`mapping::slider_position_survives_a_trip_through_the_device`.
+
+**R8. On headset levels, every wheel notch moves the slider, and a key press
+from rest moves the hardware by exactly one value.**
+Tests: `sync::on_the_headset_grid_every_wheel_notch_moves_the_slider`,
+property `sync::on_the_headset_grid_a_key_press_from_rest_moves_exactly_one_value`.
+By hand: both. This holds with the linear curve.
+
+**R9. On headset levels, the slider is put back on the exact position only
+once it is quiet, never during a movement, and at once after the key press
+that shows the indicator.**
+Tests: `sync::on_the_headset_grid_the_slider_is_snapped_once_it_is_quiet`,
+`sync::on_the_headset_grid_a_drag_is_followed_and_not_corrected_on_the_way`,
+`sync::on_the_headset_grid_the_key_echo_after_a_wheel_move_is_corrected_at_once`,
+`sync::on_the_headset_grid_a_key_echo_that_lands_right_is_left_alone`.
+By hand: mouse drag, wheel.
+
+**R10. The grid can be changed while running.**
+Tests: `sync::switching_to_the_headset_grid_brings_the_slider_to_the_exact_position`,
+`sync::switching_back_to_the_windows_grid_cancels_the_pending_correction`.
+By hand: from the menu.
+
+## Volume curve
+
+**R11. Every curve keeps both ends of the slider on both ends of the
+hardware range, is never quieter than the linear one, and never maps louder
+to quieter.**
+Tests: `mapping::every_curve_keeps_both_ends_where_they_are`,
+`mapping::stronger_curves_keep_the_device_louder_low_on_the_slider`,
+properties `mapping::a_curve_never_makes_the_device_quieter_than_the_linear_one`,
+`mapping::on_every_curve_louder_never_maps_to_quieter`,
+`mapping::on_every_curve_a_hardware_value_survives_a_trip_through_the_slider`.
+By hand: by ear.
+
+**R12. Changing the curve leaves the slider where it is and gives the
+hardware its new value.**
+Tests: `sync::changing_the_curve_gives_the_device_its_new_value_and_leaves_the_slider`,
+`sync::changing_the_curve_while_paused_or_unplugged_touches_nothing`.
+
+## Outputs
+
+**R13. The program only acts while the default Windows output is one of the
+headset's; otherwise nothing is touched.**
+Test: `sync::nothing_is_touched_while_no_output_is_followed`. By hand:
+switching to another output and back. Recognising an output by its name is
+not covered by a test.
+
+**R14. When an output starts being followed, nothing gets louder: the
+quieter side wins.**
+Tests: `sync::a_louder_new_output_is_brought_down_to_the_device`,
+`sync::a_quieter_new_output_brings_the_device_down`,
+`sync::the_wheel_is_remembered_while_paused`,
+`sync::an_output_followed_before_the_device_is_there_wins_at_connection`,
+property `sync::following_a_new_output_never_makes_anything_louder`.
+By hand: both directions, and across a restart of SteelSeries GG.
+
+## Devices
+
+**R15. Only known headsets are used; any other device of the vendor is left
+alone. Nothing is ever sent to a model that was not checked on real
+hardware.**
+Tests: `devices::other_devices_of_the_vendor_are_left_alone`,
+`devices::nothing_is_ever_written_to_an_unchecked_model`,
+`devices::unchecked_models_need_to_be_asked_for`,
+`devices::the_checked_headset_is_always_used`,
+`devices::a_product_id_names_one_model_only`.
+Not verified: anything about the experimental models, for lack of hardware.
+
+**R16. A lost headset is looked for again, with a growing delay, and a
+failed write counts as a loss.**
+Tests: `reconnect::first_attempt_is_due_immediately`,
+`reconnect::delay_doubles_up_to_the_ceiling`,
+`reconnect::remaining_wait_shrinks_as_time_passes_and_never_goes_negative`,
+`reconnect::success_resets_the_delay_for_the_next_loss`,
+`controller::failed_write_drops_the_device_until_it_reconnects`,
+`sync::nothing_is_written_while_the_device_is_gone_then_windows_wins`.
+By hand: unplugging and plugging back, on the proof of concept only.
+Not verified: sleep and resume.
+
+## Settings, log, shell integration
+
+**R17. Settings are read from a commented text file; a file with a mistake
+is refused as a whole, with the line, and the defaults are used.**
+Tests: `config::what_is_written_is_read_back_the_same`,
+`config::an_empty_file_means_the_defaults`,
+`config::what_a_text_editor_adds_is_tolerated`,
+`config::mistakes_are_refused_with_their_line`. By hand: a deliberate
+mistake, then repair from the menu.
+
+**R18. The log cannot grow past twice its limit, and no line is lost to the
+limit.**
+Tests: `logfile::lines_are_appended_in_order_and_the_folder_is_created`,
+`logfile::a_full_file_becomes_the_older_generation`,
+`logfile::only_one_older_generation_is_kept_and_the_size_stays_bounded`,
+`logfile::a_line_longer_than_the_limit_is_still_written`. By hand: content
+and local time of the lines.
+
+**R19. The program has no window; its state and its settings are in the
+menu of a notification-area icon.**
+By hand only: the icon, the tooltip, every menu line, Quit.
+
+**R20. "Start with Windows" adds and removes a shortcut in the Startup
+folder, and nothing else.**
+By hand only: adding, removing, adding again.
+Not verified: an actual start at logon.
+
+**R21. Only one copy runs at a time.**
+By hand only.
+
+## Footprint
+
+**R22. Nothing runs while nothing changes.** Every thread is blocked on an
+event. The two exceptions are a time-limited wait while a slider correction
+is pending (250 ms, R9), and the search for a missing headset (R16).
+Measured by `scripts/measure.ps1` on the proof of concept: no processor time
+over 61 s of rest, about 10 MiB of working set. Not measured again since the
+tray icon, the log and the output tracking were added.
