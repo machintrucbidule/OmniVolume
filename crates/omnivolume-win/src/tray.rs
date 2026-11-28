@@ -16,9 +16,10 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW, GetWindowLongPtrW, HICON,
-    IDI_APPLICATION, IsWindow, LoadIconW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+    DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, HICON, IDI_APPLICATION, IMAGE_ICON, IsWindow, LR_SHARED, LoadIconW,
+    LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
     SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     TranslateMessage, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
@@ -212,18 +213,41 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Creates the hidden window and shows the icon.
+    /// Creates the hidden window and shows the icon. `icon_resource` is the
+    /// identifier of an icon in the executable's resources; the stock
+    /// application icon is used when there is none.
     ///
     /// # Errors
     /// Fails when the window class or the window cannot be created.
-    pub fn new(app_name: &str, status: &str) -> Result<(Self, Status), TrayError> {
+    pub fn new(
+        app_name: &str,
+        icon_resource: u16,
+        status: &str,
+    ) -> Result<(Self, Status), TrayError> {
         let name = wide(app_name);
         let taskbar_created_name = wide("TaskbarCreated");
         // SAFETY: a null module name asks for the handle of this executable.
         let instance = unsafe { GetModuleHandleW(ptr::null()) };
-        // SAFETY: a null instance with IDI_APPLICATION loads the stock
-        // application icon, which is shared and never needs to be freed.
-        let icon = unsafe { LoadIconW(ptr::null_mut(), IDI_APPLICATION) };
+        // SAFETY: `instance` is this executable; a pointer whose value is a
+        // 16-bit number designates a resource by identifier, as documented
+        // for MAKEINTRESOURCE; no preconditions for GetSystemMetrics. The
+        // icon is shared (LR_SHARED): the system owns and frees it. A null
+        // result is handled just below.
+        let mut icon = unsafe {
+            LoadImageW(
+                instance,
+                usize::from(icon_resource) as *const u16,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_SHARED,
+            )
+        };
+        if icon.is_null() {
+            // SAFETY: a null instance with IDI_APPLICATION loads the stock
+            // application icon, which is shared and never needs to be freed.
+            icon = unsafe { LoadIconW(ptr::null_mut(), IDI_APPLICATION) };
+        }
         // SAFETY: the string is null-terminated and alive for the call.
         let taskbar_created = unsafe { RegisterWindowMessageW(taskbar_created_name.as_ptr()) };
 

@@ -31,6 +31,8 @@ use omnivolume_win::keys::{self, VolumeKey};
 use omnivolume_win::tray::{Status, Tray};
 
 const APP_NAME: &str = "OmniVolume";
+/// Identifier of the program icon in `OmniVolume.rc`.
+const ICON_RESOURCE: u16 = 1;
 
 const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
@@ -299,7 +301,7 @@ fn main() -> ExitCode {
         console::attach_parent();
     }
 
-    let (tray, status) = match Tray::new(APP_NAME, "Starting") {
+    let (tray, status) = match Tray::new(APP_NAME, ICON_RESOURCE, "Starting") {
         Ok(created) => created,
         Err(err) => {
             eprintln!("error: {err}");

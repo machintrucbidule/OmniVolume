@@ -11,3 +11,6 @@ CLAUDE.local.md
 /local/
 *.pcapng
 *.pcap
+
+# Icon preview sheet written by scripts/make-icon.py
+/assets/icon/*-preview.png

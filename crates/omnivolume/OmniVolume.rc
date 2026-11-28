@@ -1,0 +1,3 @@
+// Resource 1 is the program icon: shown by Explorer for the executable and
+// loaded at run time for the notification area (see ICON_RESOURCE in main.rs).
+1 ICON "../../assets/icon/OmniVolume.ico"

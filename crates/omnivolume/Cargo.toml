@@ -14,5 +14,10 @@ path = "src/main.rs"
 omnivolume-core = { path = "../omnivolume-core" }
 omnivolume-win = { path = "../omnivolume-win" }
 
+[build-dependencies]
+# Compiles the .rc file holding the program icon with the platform's
+# resource compiler and links the result. Build time only.
+embed-resource = "3"
+
 [lints]
 workspace = true

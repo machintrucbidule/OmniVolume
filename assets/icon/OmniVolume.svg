@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<defs>
+<linearGradient id="g0" x1="8" y1="4" x2="34" y2="46" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#F04E0A"/></linearGradient>
+<linearGradient id="g1" x1="4" y1="4" x2="20" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#D8430A"/><stop offset="1" stop-color="#8F2600"/></linearGradient>
+</defs>
+<path fill="url(#g0)" fill-rule="evenodd" d="M17.00 10.00L37.00 10.00L44.00 17.00L44.00 37.00L37.00 44.00L17.00 44.00L10.00 37.00L10.00 17.00ZM20.80 16.40L33.20 16.40L37.60 20.80L37.60 33.20L33.20 37.60L20.80 37.60L16.40 33.20L16.40 20.80Z"/>
+<path fill="url(#g1)" fill-rule="evenodd" d="M10.00 17.00L16.40 20.80L16.40 33.20L20.80 37.60L17.00 44.00L10.00 37.00Z"/>
+<path fill="url(#g0)" fill-rule="evenodd" d="M23.10 20.40L30.90 20.40L33.60 23.10L33.60 30.90L30.90 33.60L23.10 33.60L20.40 30.90L20.40 23.10ZM25.65 24.70L28.35 24.70L29.30 25.65L29.30 28.35L28.35 29.30L25.65 29.30L24.70 28.35L24.70 25.65Z"/>
+<path fill="url(#g0)" fill-rule="evenodd" d="M24.40 4.20L25.60 3.00L28.40 3.00L29.60 4.20L29.60 11.00L24.40 11.00Z"/>
+<path fill="url(#g1)" fill-rule="evenodd" d="M4.20 24.40L3.00 25.60L3.00 28.40L4.20 29.60L11.00 29.60L11.00 24.40Z"/>
+<path fill="url(#g0)" fill-rule="evenodd" d="M8.15 6.70L12.25 6.70L13.70 8.15L13.70 12.25L12.25 13.70L8.15 13.70L6.70 12.25L6.70 8.15Z"/>
+</svg>
