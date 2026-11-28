@@ -127,15 +127,17 @@ Not verified: anything about the models other than the Omni, for lack of
 hardware. What is sent to them comes from public sources or from the
 assumption that they behave like the Omni; nobody has confirmed it.
 
-**R16. A lost headset is looked for again, with a growing delay, and a
-failed write counts as a loss.**
+**R16. A lost headset is looked for again for about ten seconds, with a
+growing delay, then waited for: the search resumes when Windows reports
+that a HID interface appeared. A failed write counts as a loss.**
 Tests: `reconnect::first_attempt_is_due_immediately`,
 `reconnect::delay_doubles_up_to_the_ceiling`,
 `reconnect::remaining_wait_shrinks_as_time_passes_and_never_goes_negative`,
 `reconnect::success_resets_the_delay_for_the_next_loss`,
 `controller::failed_write_drops_the_device_until_it_reconnects`,
 `sync::nothing_is_written_while_the_device_is_gone_then_windows_wins`.
-By hand: unplugging and plugging back.
+By hand: unplugging and plugging back, before the wait on device arrival
+was added; that wait itself has no automated test.
 
 ## Settings, log, shell integration
 
@@ -194,7 +196,8 @@ verified: turning the check off in the settings file.
 
 **R22. Nothing runs while nothing changes.** Every thread is blocked on an
 event. The two exceptions are a time-limited wait while a slider correction
-is pending (250 ms, R9), and the search for a missing headset (R16). The
+is pending (250 ms, R9), and the ten seconds or so during which a headset
+that just went missing, or a device that just appeared, is looked for (R16). The
 update check runs once, on a thread that ends with it.
 Measured by `scripts/measure.ps1` on the proof of concept: no processor time
 over 61 s of rest, about 10 MiB of working set. Not measured again since the

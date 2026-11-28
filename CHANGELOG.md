@@ -7,6 +7,11 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- A missing headset is no longer looked for periodically: the program
+  waits for Windows to report that a device appeared.
+
 ## [0.1.0]
 
 First version.

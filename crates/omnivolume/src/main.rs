@@ -35,6 +35,7 @@ use omnivolume_win::audio_watch::Watcher;
 use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
+use omnivolume_win::hid_watch::ArrivalWatch;
 use omnivolume_win::instance::SingleInstance;
 use omnivolume_win::keys::{self, VolumeKey};
 use omnivolume_win::localtime;
@@ -99,6 +100,9 @@ const KEY_STEP: f32 = 0.02;
 const HOLD_MS: Millis = 250;
 const RETRY_SHORTEST_MS: Millis = 1_000;
 const RETRY_LONGEST_MS: Millis = 30_000;
+/// How long the headset is looked for before waiting for a device to appear.
+/// Long enough for all its interfaces to be there after it is plugged in.
+const SEARCH_MS: Millis = 10_000;
 
 const USAGE: &str = "usage: OmniVolume [--console | --dry-run | --after-update]
   --console     print what is done to the terminal the program was started from
@@ -276,40 +280,70 @@ fn forward_wheel(mut reader: Reader, tx: &Sender<Message>) -> Option<String> {
     }
 }
 
-fn device_thread(tx: &Sender<Message>, clock: MonotonicClock, experimental: bool) {
-    let mut reconnect = Reconnect::new(RETRY_SHORTEST_MS, RETRY_LONGEST_MS, clock.now());
+/// Looks for the headset for a short while, with a growing delay between
+/// attempts. `None` when it is not there; with `give_up` unset, never stops
+/// looking.
+fn search(clock: MonotonicClock, experimental: bool, give_up: bool) -> Option<Found> {
+    let started = clock.now();
+    let mut reconnect = Reconnect::new(RETRY_SHORTEST_MS, RETRY_LONGEST_MS, started);
     loop {
-        // Only ever waits while the device is away.
         if let Some(wait) = reconnect.wait(clock.now())
             && wait > 0
         {
             thread::sleep(Duration::from_millis(wait));
         }
-        match connect(experimental) {
-            Ok(Found {
-                reader,
-                model,
-                command_path,
-                report_len,
-            }) => {
-                reconnect.opened();
-                let connected = Message::Connected {
-                    model,
-                    command_path,
-                    report_len,
-                };
-                if tx.send(connected).is_err() {
-                    return;
-                }
-                let Some(reason) = forward_wheel(reader, tx) else {
-                    return;
-                };
-                if tx.send(Message::Lost(reason)).is_err() {
-                    return;
-                }
-                reconnect.failed(clock.now());
+        if let Ok(found) = connect(experimental) {
+            return Some(found);
+        }
+        if give_up && clock.now().saturating_sub(started) >= SEARCH_MS {
+            return None;
+        }
+        reconnect.failed(clock.now());
+    }
+}
+
+/// Finds the headset, forwards its wheel, and starts again when it is lost.
+/// While the headset is away the thread sleeps until Windows reports that
+/// some HID interface appeared; only then does it look again, for a few
+/// seconds.
+fn device_thread(tx: &Sender<Message>, clock: MonotonicClock, experimental: bool) {
+    let (wake, woken) = mpsc::channel::<()>();
+    let watch = ArrivalWatch::new(move || {
+        // The receiver only goes away with this thread.
+        let _ = wake.send(());
+    });
+    if let Err(err) = &watch {
+        // Without the notification, fall back on looking again and again.
+        say!("device arrivals will not be noticed, searching periodically: {err}");
+    }
+    loop {
+        // Arrivals reported so far are covered by the search that follows.
+        while woken.try_recv().is_ok() {}
+        let Some(Found {
+            reader,
+            model,
+            command_path,
+            report_len,
+        }) = search(clock, experimental, watch.is_ok())
+        else {
+            if woken.recv().is_err() {
+                return;
             }
-            Err(_) => reconnect.failed(clock.now()),
+            continue;
+        };
+        let connected = Message::Connected {
+            model,
+            command_path,
+            report_len,
+        };
+        if tx.send(connected).is_err() {
+            return;
+        }
+        let Some(reason) = forward_wheel(reader, tx) else {
+            return;
+        };
+        if tx.send(Message::Lost(reason)).is_err() {
+            return;
         }
     }
 }

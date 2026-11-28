@@ -38,6 +38,7 @@ never calls back by itself: when it needs to act later it exposes a
 |---|---|
 | `hid` | Enumeration of HID interfaces, shared read-only access to one of them |
 | `hid_out` | Sending an output report: the only code that writes to the device |
+| `hid_watch` | Notification that a HID interface appeared |
 | `audio`, `audio_watch` | Audio endpoints; following the default one, and the only code that sets a Windows volume |
 | `output_watch` | Notification that the default output changed |
 | `keys` | Synthetic volume key press, to show the Windows volume indicator |
@@ -54,7 +55,8 @@ Every `unsafe` block carries a `SAFETY` comment; a lint enforces it.
 ```
 main thread          tray icon and menu: blocked in GetMessage
 sync thread          owns the Controller: blocked on a channel
-device thread        blocked reading the headset's wheel reports
+device thread        blocked reading the headset's wheel reports, or, while
+                     the headset is away, waiting for a device to appear
 Windows threads      volume and default-output notifications (owned by Windows)
 ```
 

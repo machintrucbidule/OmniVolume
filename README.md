@@ -119,8 +119,8 @@ was started from; `--dry-run` observes and prints without changing anything.
 - ChatMix is not handled; SteelSeries GG keeps doing it.
 - Outputs are recognised by name ("SteelSeries", "Sonar" or "Arctis"). A
   Sonar output routed to something other than the headset is still followed.
-- While the headset is unplugged, OmniVolume looks for it again every 1 to
-  30 seconds; that is the only time it wakes up by itself.
+- While the headset is unplugged, OmniVolume sleeps until Windows reports
+  that a device appeared, then looks for the headset for about ten seconds.
 - Windows may show a SmartScreen warning: the executable is not signed.
 
 ## Documentation
