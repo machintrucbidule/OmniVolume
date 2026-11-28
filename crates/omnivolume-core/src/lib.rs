@@ -1,6 +1,7 @@
 //! Pure, hardware-independent logic.
 #![forbid(unsafe_code)]
 
+pub mod config;
 pub mod controller;
 pub mod hid_path;
 pub mod mapping;

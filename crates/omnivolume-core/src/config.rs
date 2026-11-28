@@ -1,0 +1,174 @@
+//! The settings file: `key = "value"` lines, `#` comments.
+//!
+//! Only the text format lives here; where the file is and how it is read
+//! is up to the caller. A file with a mistake is refused as a whole, with
+//! the line number, rather than half applied.
+
+use crate::mapping::Grid;
+
+const SLIDER_GRID: &str = "slider_grid";
+const GRID_WINDOWS: &str = "windows";
+const GRID_HEADSET: &str = "headset";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Config {
+    pub slider_grid: Grid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ConfigError {
+    #[error("line {line}: expected `key = \"value\"`")]
+    Malformed { line: usize },
+    #[error("line {line}: unknown setting `{key}`")]
+    UnknownKey { line: usize, key: String },
+    #[error("line {line}: `{value}` is not a valid value for `{key}`")]
+    InvalidValue {
+        line: usize,
+        key: String,
+        value: String,
+    },
+    #[error("line {line}: `{key}` is set twice")]
+    Duplicate { line: usize, key: String },
+}
+
+/// Reads the settings. Settings that are absent keep their default value.
+///
+/// # Errors
+/// Fails on the first line that is not a comment, not blank, and not a
+/// known setting with a valid value.
+pub fn parse(text: &str) -> Result<Config, ConfigError> {
+    let mut config = Config::default();
+    let mut grid_seen = false;
+    // Some editors put a byte order mark at the start of the file.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for (index, raw_line) in text.lines().enumerate() {
+        let line = index + 1;
+        let content = raw_line.trim();
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        let (key, value) = content
+            .split_once('=')
+            .ok_or(ConfigError::Malformed { line })?;
+        let key = key.trim();
+        let value = value
+            .trim()
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .ok_or(ConfigError::Malformed { line })?;
+        match key {
+            SLIDER_GRID => {
+                if grid_seen {
+                    return Err(ConfigError::Duplicate {
+                        line,
+                        key: key.to_owned(),
+                    });
+                }
+                grid_seen = true;
+                config.slider_grid = match value {
+                    GRID_WINDOWS => Grid::Windows,
+                    GRID_HEADSET => Grid::Headset,
+                    _ => {
+                        return Err(ConfigError::InvalidValue {
+                            line,
+                            key: key.to_owned(),
+                            value: value.to_owned(),
+                        });
+                    }
+                };
+            }
+            _ => {
+                return Err(ConfigError::UnknownKey {
+                    line,
+                    key: key.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(config)
+}
+
+/// The settings as a commented file, ready to be written.
+#[must_use]
+pub fn render(config: &Config) -> String {
+    let grid = match config.slider_grid {
+        Grid::Windows => GRID_WINDOWS,
+        Grid::Headset => GRID_HEADSET,
+    };
+    format!(
+        "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
+         \n\
+         # Where the Windows volume slider is placed.\n\
+         #   \"{GRID_WINDOWS}\": on even percentages, the step of the volume keys.\n\
+         #              About one wheel notch in nine does not move the slider.\n\
+         #   \"{GRID_HEADSET}\": on the headset's own 57 levels. Every wheel notch moves\n\
+         #              the slider and every key press is one level; the\n\
+         #              percentages shown are uneven (61, 63, 64...).\n\
+         {SLIDER_GRID} = \"{grid}\"\n"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_written_is_read_back_the_same() {
+        for slider_grid in [Grid::Windows, Grid::Headset] {
+            let config = Config { slider_grid };
+            assert_eq!(parse(&render(&config)), Ok(config));
+        }
+    }
+
+    #[test]
+    fn an_empty_file_means_the_defaults() {
+        assert_eq!(parse(""), Ok(Config::default()));
+        assert_eq!(Config::default().slider_grid, Grid::Windows);
+    }
+
+    #[test]
+    fn what_a_text_editor_adds_is_tolerated() {
+        // Byte order mark, Windows line ends, stray spaces.
+        let text = "\u{feff}# note\r\n\r\n  slider_grid=  \"headset\"  \r\n";
+        assert_eq!(
+            parse(text),
+            Ok(Config {
+                slider_grid: Grid::Headset
+            })
+        );
+    }
+
+    #[test]
+    fn mistakes_are_refused_with_their_line() {
+        assert_eq!(
+            parse("# ok\nslider_grid = \"hedset\"\n"),
+            Err(ConfigError::InvalidValue {
+                line: 2,
+                key: "slider_grid".to_owned(),
+                value: "hedset".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse("slider_gird = \"headset\"\n"),
+            Err(ConfigError::UnknownKey {
+                line: 1,
+                key: "slider_gird".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse("\nslider_grid = headset\n"),
+            Err(ConfigError::Malformed { line: 2 })
+        );
+        assert_eq!(
+            parse("slider_grid\n"),
+            Err(ConfigError::Malformed { line: 1 })
+        );
+        assert_eq!(
+            parse("slider_grid = \"windows\"\nslider_grid = \"headset\"\n"),
+            Err(ConfigError::Duplicate {
+                line: 2,
+                key: "slider_grid".to_owned(),
+            })
+        );
+    }
+}

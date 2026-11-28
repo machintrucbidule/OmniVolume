@@ -13,13 +13,15 @@
     reason = "the executable is named after the project, OmniVolume"
 )]
 
+use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use omnivolume_core::config::{self, Config};
 use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
-use omnivolume_core::mapping;
+use omnivolume_core::mapping::{self, Grid};
 use omnivolume_core::protocol::{self, InputEvent};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
@@ -38,6 +40,8 @@ const VENDOR_ID: u16 = 0x1038;
 const COMMAND_USAGE_PAGE: u16 = 0xFFC0;
 const EVENT_USAGE_PAGE: u16 = 0xFF00;
 
+/// How far a volume key moves the Windows slider.
+const KEY_STEP: f32 = 0.02;
 /// Windows changes are ignored this long after a wheel movement.
 const HOLD_MS: Millis = 250;
 const RETRY_SHORTEST_MS: Millis = 1_000;
@@ -80,6 +84,7 @@ impl Hardware for DeviceVolume {
 
 struct Slider<'a> {
     watcher: &'a Watcher,
+    grid: Grid,
     dry_run: bool,
 }
 
@@ -87,20 +92,33 @@ impl WindowsVolume for Slider<'_> {
     type Error = String;
 
     /// Moves the slider and makes Windows show its volume indicator, as it
-    /// does for the keyboard: the slider is placed one step away from the
-    /// target, then a volume key press covers the last step.
+    /// does for the keyboard: the slider is placed one key step away from
+    /// the target, then a volume key press covers that step. On the headset
+    /// grid the key may not land exactly on the target; the engine then
+    /// corrects the slider once it is quiet.
     fn set_scalar(&mut self, scalar: f32) -> Result<(), String> {
         if self.dry_run {
             return Ok(());
         }
-        let target = mapping::scalar_to_step(scalar);
-        let (start, key) = if target > 0 {
-            (target - 1, VolumeKey::Up)
-        } else {
-            (1, VolumeKey::Down)
+        let (start, key) = match self.grid {
+            Grid::Windows => {
+                let target = mapping::scalar_to_step(scalar);
+                if target > 0 {
+                    (mapping::step_to_scalar(target - 1), VolumeKey::Up)
+                } else {
+                    (mapping::step_to_scalar(1), VolumeKey::Down)
+                }
+            }
+            Grid::Headset => {
+                if scalar >= KEY_STEP {
+                    (scalar - KEY_STEP, VolumeKey::Up)
+                } else {
+                    (scalar + KEY_STEP, VolumeKey::Down)
+                }
+            }
         };
         self.watcher
-            .set_scalar(mapping::step_to_scalar(start))
+            .set_scalar(start)
             .map_err(|err| err.to_string())?;
         keys::press(key).map_err(|err| err.to_string())
     }
@@ -203,7 +221,70 @@ fn describe(outcome: &Outcome, dry_run: bool) -> Option<String> {
     }
 }
 
+/// `%APPDATA%\OmniVolume\config.toml`, when the variable is set.
+fn config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(base).join(APP_NAME).join("config.toml"))
+}
+
+/// Reads the settings file, creating it with the defaults when it does not
+/// exist yet (never in dry-run mode). Falls back on the defaults, with the
+/// reason, when the file cannot be used.
+fn load_config(dry_run: bool) -> (Config, Option<String>) {
+    let Some(path) = config_path() else {
+        return (Config::default(), Some("APPDATA is not set".to_owned()));
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match config::parse(&text) {
+            Ok(config) => (config, None),
+            Err(err) => (Config::default(), Some(format!("config.toml, {err}"))),
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let config = Config::default();
+            if dry_run {
+                return (config, None);
+            }
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, config::render(&config)));
+            (
+                config,
+                written
+                    .err()
+                    .map(|err| format!("config.toml not created: {err}")),
+            )
+        }
+        Err(err) => (
+            Config::default(),
+            Some(format!("config.toml not readable: {err}")),
+        ),
+    }
+}
+
+enum Next {
+    Message(Message),
+    Tick,
+    Closed,
+}
+
+/// Waits for the next message, or until the engine wants to be called back.
+/// Without a deadline the wait has no time limit.
+fn next(rx: &Receiver<Message>, deadline: Option<Millis>, clock: MonotonicClock) -> Next {
+    let Some(deadline) = deadline else {
+        return rx.recv().map_or(Next::Closed, Next::Message);
+    };
+    let wait = Duration::from_millis(deadline.saturating_sub(clock.now()));
+    match rx.recv_timeout(wait) {
+        Ok(message) => Next::Message(message),
+        Err(RecvTimeoutError::Timeout) => Next::Tick,
+        Err(RecvTimeoutError::Disconnected) => Next::Closed,
+    }
+}
+
 fn run(dry_run: bool, status: &Status) -> Result<(), String> {
+    let (config, config_problem) = load_config(dry_run);
+    let grid = config.slider_grid;
     let clock = MonotonicClock(Instant::now());
     let (tx, rx) = mpsc::channel();
 
@@ -223,14 +304,17 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
     // Endpoint names end with the driver's name in parentheses, which
     // only makes the menu wide.
     let output = endpoint.split(" (").next().unwrap_or(&endpoint);
-    let show = |device: &str| {
-        status.set(&format!(
-            "{device}{mode}
-Output: {output}"
-        ))
-    };
+    let problem = config_problem
+        .as_ref()
+        .map(|problem| format!("\nSettings ignored: {problem}"))
+        .unwrap_or_default();
+    let show = |device: &str| status.set(&format!("{device}{mode}\nOutput: {output}{problem}"));
     show("Headset not found");
     println!("following: {endpoint}");
+    println!("slider grid: {grid:?}");
+    if let Some(problem) = &config_problem {
+        println!("settings ignored, defaults used: {problem}");
+    }
     println!(
         "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
         percent(windows)
@@ -239,16 +323,28 @@ Output: {output}"
         println!("DRY RUN: nothing is sent to the device, the Windows slider is not moved");
     }
 
-    let engine = Engine::new(HOLD_MS, windows);
+    let engine = Engine::with_grid(grid, HOLD_MS, windows);
     let slider = Slider {
         watcher: &watcher,
+        grid,
         dry_run,
     };
     let mut controller = Controller::new(engine, slider, clock);
 
     thread::spawn(move || device_thread(&tx, clock));
 
-    for message in rx {
+    loop {
+        let message = match next(&rx, controller.deadline(), clock) {
+            Next::Message(message) => message,
+            Next::Tick => {
+                if let Some(action) = describe(&controller.tick(), dry_run) {
+                    let stamp = clock.0.elapsed().as_secs_f64();
+                    println!("[{stamp:9.3}] slider at rest -> {action}");
+                }
+                continue;
+            }
+            Next::Closed => break,
+        };
         let (what, outcome) = match message {
             Message::Windows { scalar, own } => (
                 format!(
