@@ -209,8 +209,16 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
 
     let endpoint = watcher.name().unwrap_or("<unnamed endpoint>").to_owned();
     let mode = if dry_run { " (dry run)" } else { "" };
-    let show = |device: &str| status.set(&format!("{endpoint}, {device}{mode}"));
-    show("headset not found");
+    // Endpoint names end with the driver's name in parentheses, which
+    // only makes the menu wide.
+    let output = endpoint.split(" (").next().unwrap_or(&endpoint);
+    let show = |device: &str| {
+        status.set(&format!(
+            "{device}{mode}
+Output: {output}"
+        ))
+    };
+    show("Headset not found");
     println!("following: {endpoint}");
     println!(
         "Windows slider at {}; slider 0 % = device volume 56 (quietest), 100 % = 0 (loudest)",
@@ -248,19 +256,19 @@ fn run(dry_run: bool, status: &Status) -> Result<(), String> {
                         Ok(writer) => Some(writer),
                         Err(err) => {
                             println!("device found but not writable: {err}");
-                            show("headset not writable");
+                            show("Headset not writable");
                             continue;
                         }
                     }
                 };
-                show("headset connected");
+                show("Headset connected");
                 (
                     "device connected".to_owned(),
                     controller.device_connected(DeviceVolume(writer)),
                 )
             }
             Message::Lost(reason) => {
-                show("headset not found");
+                show("Headset not found");
                 (format!("device lost ({reason})"), controller.device_lost())
             }
         };
@@ -291,7 +299,7 @@ fn main() -> ExitCode {
         console::attach_parent();
     }
 
-    let (tray, status) = match Tray::new(APP_NAME, "starting") {
+    let (tray, status) = match Tray::new(APP_NAME, "Starting") {
         Ok(created) => created,
         Err(err) => {
             eprintln!("error: {err}");
@@ -303,7 +311,10 @@ fn main() -> ExitCode {
         // the reason can be read from it.
         if let Err(err) = run(dry_run, &status) {
             eprintln!("error: {err}");
-            status.set(&format!("stopped: {err}"));
+            status.set(&format!(
+                "Stopped
+{err}"
+            ));
         }
     });
     tray.run();

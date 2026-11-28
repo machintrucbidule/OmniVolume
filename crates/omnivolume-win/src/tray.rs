@@ -77,7 +77,12 @@ impl State {
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = WM_TRAY;
         data.hIcon = self.icon;
-        let tip = format!("{}: {}", self.app_name, self.status());
+        let tip = format!(
+            "{}
+{}",
+            self.app_name,
+            self.status()
+        );
         // The last slot stays zero: the tooltip must be null-terminated.
         let room = data.szTip.len() - 1;
         for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(room)) {
@@ -102,7 +107,8 @@ impl State {
         if menu.is_null() {
             return;
         }
-        let status = wide(&self.status());
+        // One greyed, informative entry per line of the status.
+        let status: Vec<Vec<u16>> = self.status().lines().map(wide).collect();
         let quit = wide("Quit");
         let mut cursor = POINT { x: 0, y: 0 };
         // SAFETY: `menu` is a live menu handle destroyed at the end of this
@@ -110,7 +116,9 @@ impl State {
         // menu copies them; `cursor` is a valid POINT to write to; `hwnd` is
         // the window this procedure is running for.
         let command = unsafe {
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status.as_ptr());
+            for line in &status {
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line.as_ptr());
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
             GetCursorPos(&raw mut cursor);
@@ -178,6 +186,7 @@ extern "system" fn window_proc(
 }
 
 /// Lets any thread change the status shown in the tooltip and the menu.
+/// Each line of the text becomes one line of both.
 #[derive(Clone)]
 pub struct Status {
     text: Arc<Mutex<String>>,
