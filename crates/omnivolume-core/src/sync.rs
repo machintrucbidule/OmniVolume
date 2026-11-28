@@ -131,8 +131,20 @@ impl Engine {
                 // Always remembered, so that the check made once things are
                 // quiet sees where the slider really is.
                 self.windows = scalar;
-                if own || self.in_hold(now) || !self.connected {
+                if own || !self.connected {
                     return None;
+                }
+                if self.in_hold(now) {
+                    // Right after a wheel movement the wheel wins. What
+                    // arrives now is the volume key pressed to show the
+                    // indicator, which rarely lands exactly on the position:
+                    // put it right at once, before the eye can catch it.
+                    let rest = mapping::raw_to_scalar(self.hardware?);
+                    if mapping::same_position(scalar, rest) {
+                        return None;
+                    }
+                    self.windows = rest;
+                    return Some(Command::Snap(rest));
                 }
                 self.settle_at = Some(now.saturating_add(self.hold));
                 let nearest = mapping::scalar_to_raw(scalar);
@@ -488,18 +500,33 @@ mod tests {
     }
 
     #[test]
-    fn on_the_headset_grid_a_late_key_echo_after_a_wheel_move_is_corrected() {
-        // The wheel went to 30. The slider was placed, then a volume key
-        // press (used to show the indicator) left it slightly off.
+    fn on_the_headset_grid_the_key_echo_after_a_wheel_move_is_corrected_at_once() {
+        // The wheel went to 30. The slider was placed, then the volume key
+        // pressed to show the indicator left it slightly off. Waiting for
+        // the slider to be quiet would let the wrong figure be seen.
         let clock = FakeClock::new();
         let mut engine = resting(28, &clock);
         engine.handle(Event::Wheel { raw: 30 }, &clock);
         clock.advance(20);
-        assert_eq!(engine.handle(moved_to(0.48), &clock), None);
-        clock.advance(HOLD);
         assert_eq!(
-            engine.handle(Event::Tick, &clock),
+            engine.handle(moved_to(0.48), &clock),
             Some(Command::Snap(raw_to_scalar(30)))
+        );
+        // Nothing is left to do once things are quiet, and the device was
+        // never written to.
+        clock.advance(HOLD);
+        assert_eq!(engine.handle(Event::Tick, &clock), None);
+    }
+
+    #[test]
+    fn on_the_headset_grid_a_key_echo_that_lands_right_is_left_alone() {
+        let clock = FakeClock::new();
+        let mut engine = resting(28, &clock);
+        engine.handle(Event::Wheel { raw: 30 }, &clock);
+        clock.advance(20);
+        assert_eq!(
+            engine.handle(moved_to(raw_to_scalar(30) + 0.002), &clock),
+            None
         );
     }
 
