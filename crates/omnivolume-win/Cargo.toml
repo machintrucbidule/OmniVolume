@@ -79,5 +79,10 @@ features = [
 [dependencies.windows-core]
 version = "0.62"
 
+[dev-dependencies]
+# The network tests check a real release with the library's own version and
+# checksum logic.
+omnivolume-core = { path = "../omnivolume-core" }
+
 [lints]
 workspace = true

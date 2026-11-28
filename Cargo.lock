@@ -152,6 +152,7 @@ dependencies = [
 name = "omnivolume-win"
 version = "0.1.0"
 dependencies = [
+ "omnivolume-core",
  "thiserror",
  "windows",
  "windows-core",
