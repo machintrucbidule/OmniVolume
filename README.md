@@ -121,9 +121,6 @@ was started from; `--dry-run` observes and prints without changing anything.
   Sonar output routed to something other than the headset is still followed.
 - While the headset is unplugged, OmniVolume looks for it again every 1 to
   30 seconds; that is the only time it wakes up by itself.
-- Not verified on real hardware since the first proof of concept, or at
-  all: behaviour across sleep and resume, and across a real Windows logon
-  with "Start with Windows" on.
 - Windows may show a SmartScreen warning: the executable is not signed.
 
 ## Documentation

@@ -135,8 +135,7 @@ Tests: `reconnect::first_attempt_is_due_immediately`,
 `reconnect::success_resets_the_delay_for_the_next_loss`,
 `controller::failed_write_drops_the_device_until_it_reconnects`,
 `sync::nothing_is_written_while_the_device_is_gone_then_windows_wins`.
-By hand: unplugging and plugging back, on the proof of concept only.
-Not verified: sleep and resume.
+By hand: unplugging and plugging back.
 
 ## Settings, log, shell integration
 
@@ -163,7 +162,6 @@ By hand only: the icon, the tooltip, every menu line, Quit.
 **R20. "Start with Windows" adds and removes a shortcut in the Startup
 folder, and nothing else.**
 By hand only: adding, removing, adding again.
-Not verified: an actual start at logon.
 
 **R21. Only one copy runs at a time.**
 By hand only.
