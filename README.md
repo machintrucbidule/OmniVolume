@@ -125,7 +125,6 @@ was started from; `--dry-run` observes and prints without changing anything.
   all: behaviour across sleep and resume, and across a real Windows logon
   with "Start with Windows" on.
 - Windows may show a SmartScreen warning: the executable is not signed.
-- Installing an update from the menu has not been tried end to end yet.
 
 ## Documentation
 

@@ -184,12 +184,13 @@ The HTTPS download itself is covered by three tests that need the network
 and are not run by default (`cargo test -p omnivolume-win --test network --
 --ignored`): a file reached through a redirection, a missing file, an
 answer over the size limit.
-Not verified: replacing the running executable and restarting, which needs
-two published releases.
+By hand: a copy built as version 0.0.9 offered 0.1.0, replaced itself with
+the published executable and restarted, with nothing left beside it.
 
 **R24. Nothing is downloaded or installed without a click, and the check at
 start can be turned off.**
-By hand only. Not verified yet.
+By hand: the update was installed by a click on its menu line. Not
+verified: turning the check off in the settings file.
 
 ## Footprint
 
