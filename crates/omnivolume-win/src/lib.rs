@@ -12,6 +12,7 @@ pub mod http;
 pub mod instance;
 pub mod keys;
 pub mod localtime;
+pub mod memory;
 pub mod output_watch;
 pub mod startup;
 pub mod tray;

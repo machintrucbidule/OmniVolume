@@ -11,6 +11,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 - A missing headset is no longer looked for periodically: the program
   waits for Windows to report that a device appeared.
+- Memory not in use is given back to Windows once the program is at rest:
+  about 1.5 MiB of working set instead of 14.6 MiB.
 
 ## [0.1.0]
 

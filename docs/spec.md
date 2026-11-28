@@ -199,9 +199,13 @@ event. The two exceptions are a time-limited wait while a slider correction
 is pending (250 ms, R9), and the ten seconds or so during which a headset
 that just went missing, or a device that just appeared, is looked for (R16). The
 update check runs once, on a thread that ends with it.
-Measured from outside the process, on the release build of version 0.1.0
-running with `--dry-run`, headset connected and output followed: no
-processor time over 60 s of rest, 14.6 MiB of working set, 2.3 MiB of
-private memory, 7 threads. `scripts/measure.ps1` repeats the measurement on
-a running copy and adds a phase with volume changes; that phase was last
-measured on the proof of concept (0.2 % of one core).
+Five seconds after the last thing that happened, the memory not in use is
+given back to Windows, in a single wake-up.
+Measured from outside the process, on a release build running with
+`--dry-run`, headset connected and output followed: no processor time over
+60 s of rest; 14.6 MiB of working set just after start, at most 1.5 MiB
+once at rest; 2.3 MiB of private memory; 7 threads. Most of the working
+set at start is system libraries shared with other programs.
+`scripts/measure.ps1` repeats the measurement on a running copy and adds a
+phase with volume changes; that phase was last measured on the proof of
+concept (0.2 % of one core).

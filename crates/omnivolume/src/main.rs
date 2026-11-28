@@ -39,6 +39,7 @@ use omnivolume_win::hid_watch::ArrivalWatch;
 use omnivolume_win::instance::SingleInstance;
 use omnivolume_win::keys::{self, VolumeKey};
 use omnivolume_win::localtime;
+use omnivolume_win::memory;
 use omnivolume_win::output_watch::OutputWatch;
 use omnivolume_win::startup;
 use omnivolume_win::tray::{MenuItem, Status, Tray};
@@ -100,6 +101,9 @@ const KEY_STEP: f32 = 0.02;
 const HOLD_MS: Millis = 250;
 const RETRY_SHORTEST_MS: Millis = 1_000;
 const RETRY_LONGEST_MS: Millis = 30_000;
+/// How long after the last thing that happened the memory not in use is
+/// given back to Windows.
+const IDLE_RELEASE_MS: Millis = 5_000;
 /// How long the headset is looked for before waiting for a device to appear.
 /// Long enough for all its interfaces to be there after it is plugged in.
 const SEARCH_MS: Millis = 10_000;
@@ -655,10 +659,25 @@ fn run(
     }
     thread::spawn(move || device_thread(&device_tx, clock, experimental));
 
+    // Starting up and reacting to anything touches memory that is then
+    // left unused; it is given back once things have been quiet for a while.
+    // This is a single wake-up after the last message, not a periodic one.
+    let mut release_at = Some(clock.now().saturating_add(IDLE_RELEASE_MS));
     loop {
-        let message = match next(rx, controller.deadline(), clock) {
-            Next::Message(message) => message,
+        let deadline = match (controller.deadline(), release_at) {
+            (Some(engine), Some(release)) => Some(engine.min(release)),
+            (engine, release) => engine.or(release),
+        };
+        let message = match next(rx, deadline, clock) {
+            Next::Message(message) => {
+                release_at = Some(clock.now().saturating_add(IDLE_RELEASE_MS));
+                message
+            }
             Next::Tick => {
+                if release_at.is_some_and(|at| clock.now() >= at) {
+                    release_at = None;
+                    memory::release_idle_pages();
+                }
                 if let Some(action) = describe(&controller.tick(), dry_run) {
                     let stamp = clock.0.elapsed().as_secs_f64();
                     println!("[{stamp:9.3}] slider at rest -> {action}");

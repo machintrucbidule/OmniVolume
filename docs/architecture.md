@@ -46,6 +46,7 @@ never calls back by itself: when it needs to act later it exposes a
 | `startup` | Shortcut in the Startup folder |
 | `instance` | Single-instance guard |
 | `http` | HTTPS download through the client that ships with Windows |
+| `memory` | Giving unused memory back to Windows once at rest |
 | `console`, `localtime` | Attaching to the parent terminal; local date and time |
 
 Every `unsafe` block carries a `SAFETY` comment; a lint enforces it.
