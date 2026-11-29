@@ -181,8 +181,8 @@ a submenu: a number as large as the icon allows; the same at three quarters
 of that; a gauge; a gauge with the number inside. A number alone is light
 on a dark taskbar and dark on a light one, and orange from 20 % down. The
 gauge empties; it is green down to 80 %, then turns yellow and red by
-degrees. With the number inside, the whole battery takes that colour and
-the digits are dark. The level is also a line of the tooltip and of the menu, whatever the icon
+degrees. With the number inside, the whole battery takes that colour, deeper,
+and the digits are white. The level is also a line of the tooltip and of the menu, whatever the icon
 shows.
 Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning`,
 `config::what_is_written_is_read_back_the_same`.

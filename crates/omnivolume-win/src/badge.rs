@@ -37,7 +37,13 @@ const DIGITS: Font<'static> = Font {
     weight: 600,
 };
 
-/// Used when [`DIGITS`] is not installed.
+/// Digits inside the gauge: wider and bolder, for a place a few pixels tall.
+const DIGITS_IN_GAUGE: Font<'static> = Font {
+    face: "Bahnschrift SemiCondensed",
+    weight: 700,
+};
+
+/// Used when [`DIGITS`] or [`DIGITS_IN_GAUGE`] is not installed.
 const FALLBACK: Font<'static> = Font {
     face: "Segoe UI",
     weight: 700,
@@ -274,8 +280,8 @@ pub enum Style {
     NumberSmall,
     /// A battery that empties, green when full and turning red.
     Gauge,
-    /// A taller battery, all of it in the gauge's colour, with the number
-    /// inside.
+    /// A taller battery, all of it in the gauge's colour, deeper, with the
+    /// number inside in white.
     GaugeNumber,
 }
 
@@ -289,8 +295,10 @@ const ON_LIGHT: ([u8; 3], [u8; 3]) = ([0x1B, 0x1B, 0x1B], [0xD8, 0x43, 0x0A]);
 // Colours of the gauge when empty, a third full and full; every level in
 // between is a blend of its two neighbours.
 const GAUGE: [[u8; 3]; 3] = [[0xE5, 0x48, 0x4D], [0xF2, 0xC0, 0x37], [0x3D, 0xBF, 0x5F]];
-/// Digits drawn on a battery filled with a gauge colour.
-const INK_ON_COLOUR: [u8; 3] = [0x14, 0x17, 0x1A];
+// The same, deeper, behind white digits: light digits on a deep colour
+// stay readable at sizes where dark digits on a bright one blur away.
+const GAUGE_DEEP: [[u8; 3]; 3] = [[0xC4, 0x36, 0x2C], [0xB0, 0x76, 0x12], [0x23, 0x8B, 0x45]];
+const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
 /// Levels at which the gauge is exactly its middle colour and, from there
 /// up, exactly its full colour: a battery two thirds full is still mostly
@@ -522,20 +530,13 @@ fn battery_pixels(percent: u8, style: Style, size: usize, light_taskbar: bool) -
         }
         Style::Gauge => pixels = gauge(size, percent, normal),
         Style::GaugeNumber => {
-            let (frame, within) = battery_block(size, gauge_colour(GAUGE, percent));
+            let (frame, within) = battery_block(size, gauge_colour(GAUGE_DEEP, percent));
             pixels = frame;
-            // One sixteenth of the icon, at least a pixel, between the edge
-            // of the battery and the digits.
-            let margin = (size / 16).max(1);
-            let fit = (
-                within.2.saturating_sub(margin * 2),
-                within.3.saturating_sub(margin * 2),
-            );
-            overlay(
-                &mut pixels,
-                &digits(percent, size, fit, within)?,
-                INK_ON_COLOUR,
-            );
+            let fit = (within.2.saturating_sub(1), within.3.saturating_sub(1));
+            let text = percent.to_string();
+            let coverage = shape(&text, size, fit, within, DIGITS_IN_GAUGE)
+                .or_else(|| shape(&text, size, fit, within, FALLBACK))?;
+            overlay(&mut pixels, &coverage, WHITE);
         }
     }
     Some(pixels)
