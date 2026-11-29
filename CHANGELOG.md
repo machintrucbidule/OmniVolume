@@ -7,6 +7,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - The headset's battery level, in the tooltip and in the menu. It is asked

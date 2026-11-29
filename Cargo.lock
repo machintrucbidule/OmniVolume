@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "omnivolume"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "omnivolume-core",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "omnivolume-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "thiserror",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "omnivolume-win"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "omnivolume-core",
  "thiserror",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "probe"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "omnivolume-core",
  "omnivolume-win",
