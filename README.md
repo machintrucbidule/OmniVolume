@@ -116,7 +116,8 @@ be behind the **^** arrow of the taskbar. The menu holds everything:
 - **Tray icon**: what the icon shows. The OmniVolume icon (the default), or the
   headset's battery level as a large number, a small number, a gauge, or a gauge
   with the number inside. A number alone is light or dark like the taskbar, and
-  orange from 20 % down; the gauge is green when full and turns red as it empties.
+  orange from 20 % down. The gauge empties, green down to 80 % then turning yellow
+  and red by degrees; with the number inside, the whole battery takes that colour.
   The OmniVolume icon comes back while the level is not known (headset unplugged or
   switched off);
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;

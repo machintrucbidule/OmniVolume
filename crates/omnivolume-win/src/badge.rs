@@ -274,7 +274,8 @@ pub enum Style {
     NumberSmall,
     /// A battery that empties, green when full and turning red.
     Gauge,
-    /// The same battery, taller, with the number inside.
+    /// A taller battery, all of it in the gauge's colour, with the number
+    /// inside.
     GaugeNumber,
 }
 
@@ -285,25 +286,34 @@ const LOW_PERCENT: u8 = 20;
 // oranges of the program icon.
 const ON_DARK: ([u8; 3], [u8; 3]) = ([0xFF, 0xFF, 0xFF], [0xFF, 0x8A, 0x3D]);
 const ON_LIGHT: ([u8; 3], [u8; 3]) = ([0x1B, 0x1B, 0x1B], [0xD8, 0x43, 0x0A]);
-// Colours of the gauge when empty, half full and full; every level in
+// Colours of the gauge when empty, a third full and full; every level in
 // between is a blend of its two neighbours.
 const GAUGE: [[u8; 3]; 3] = [[0xE5, 0x48, 0x4D], [0xF2, 0xC0, 0x37], [0x3D, 0xBF, 0x5F]];
-// The same, darker, behind white digits.
-const GAUGE_BEHIND: [[u8; 3]; 3] = [[0xC4, 0x36, 0x2C], [0xB0, 0x76, 0x12], [0x23, 0x8B, 0x45]];
-/// The part of the battery that is used up, behind white digits.
-const USED_BEHIND: [u8; 3] = [0x50, 0x50, 0x50];
-const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+/// Digits drawn on a battery filled with a gauge colour.
+const INK_ON_COLOUR: [u8; 3] = [0x14, 0x17, 0x1A];
+
+/// Levels at which the gauge is exactly its middle colour and, from there
+/// up, exactly its full colour: a battery two thirds full is still mostly
+/// green.
+const GAUGE_MIDDLE: u32 = 35;
+const GAUGE_FULL: u32 = 80;
 
 /// The colour of a gauge filled to `percent`.
 fn gauge_colour(stops: [[u8; 3]; 3], percent: u8) -> [u8; 3] {
-    let percent = u32::from(percent.min(100));
-    let (from, to, part) = if percent < 50 {
-        (stops[0], stops[1], percent)
+    let percent = u32::from(percent).min(GAUGE_FULL);
+    let (from, to, part, span) = if percent < GAUGE_MIDDLE {
+        (stops[0], stops[1], percent, GAUGE_MIDDLE)
     } else {
-        (stops[1], stops[2], percent - 50)
+        (
+            stops[1],
+            stops[2],
+            percent - GAUGE_MIDDLE,
+            GAUGE_FULL - GAUGE_MIDDLE,
+        )
     };
     std::array::from_fn(|channel| {
-        let blend = (u32::from(from[channel]) * (50 - part) + u32::from(to[channel]) * part) / 50;
+        let blend =
+            (u32::from(from[channel]) * (span - part) + u32::from(to[channel]) * part) / span;
         u8::try_from(blend).unwrap_or(u8::MAX)
     })
 }
@@ -452,19 +462,20 @@ fn gauge(size: usize, percent: u8, line: [u8; 3]) -> Vec<u8> {
     })
 }
 
-/// The battery as a tile that fills the icon, its tip to the right, coloured
-/// up to `percent`; and the rectangle left for the digits.
-fn gauge_tile(size: usize, percent: u8) -> (Vec<u8>, Rect) {
+/// A battery tall enough for digits, its tip to the right, filled with
+/// `colour`; and the rectangle left for the digits, a stroke away from its
+/// edge.
+fn battery_block(size: usize, colour: [u8; 3]) -> (Vec<u8>, Rect) {
     let side = i32::try_from(size).unwrap_or(0);
     let unit = side * PX / 16;
     let body = Rounded {
         left: 0,
-        top: snap(unit),
+        top: snap(unit * 2),
         right: snap(unit * 14),
-        bottom: side * PX - snap(unit),
-        radius: unit * 3,
+        bottom: side * PX - snap(unit * 2),
+        radius: unit * 5 / 2,
     };
-    let tip_height = snap(unit * 6);
+    let tip_height = snap(unit * 5);
     let tip = Rounded {
         left: body.right,
         top: snap((side * PX - tip_height) / 2),
@@ -472,24 +483,16 @@ fn gauge_tile(size: usize, percent: u8) -> (Vec<u8>, Rect) {
         bottom: snap((side * PX - tip_height) / 2) + tip_height,
         radius: unit / 2,
     };
-    let length = body.right - body.left;
-    let filled = snap(length * i32::from(percent.min(100)) / 100);
-    let colour = gauge_colour(GAUGE_BEHIND, percent);
     let pixels = rasterise(size, |x, y| {
-        if body.contains(x, y) {
-            Some(if x < filled { colour } else { USED_BEHIND })
-        } else if tip.contains(x, y) {
-            Some(if percent >= 100 { colour } else { USED_BEHIND })
-        } else {
-            None
-        }
+        (body.contains(x, y) || tip.contains(x, y)).then_some(colour)
     });
+    let inner = body.inset(snap(unit).max(PX));
     let whole = |eighths: i32| usize::try_from(eighths / PX).unwrap_or(0);
     let within = (
-        whole(body.left),
-        whole(body.top),
-        whole(body.right - body.left),
-        whole(body.bottom - body.top),
+        whole(inner.left),
+        whole(inner.top),
+        whole(inner.right - inner.left),
+        whole(inner.bottom - inner.top),
     );
     (pixels, within)
 }
@@ -519,16 +522,20 @@ fn battery_pixels(percent: u8, style: Style, size: usize, light_taskbar: bool) -
         }
         Style::Gauge => pixels = gauge(size, percent, normal),
         Style::GaugeNumber => {
-            let (tile, within) = gauge_tile(size, percent);
-            pixels = tile;
-            // A margin of one sixteenth of the icon, at least a pixel, on
-            // each side of the digits; a little more above and below.
+            let (frame, within) = battery_block(size, gauge_colour(GAUGE, percent));
+            pixels = frame;
+            // One sixteenth of the icon, at least a pixel, between the edge
+            // of the battery and the digits.
             let margin = (size / 16).max(1);
             let fit = (
                 within.2.saturating_sub(margin * 2),
-                within.3.saturating_sub(margin * 3),
+                within.3.saturating_sub(margin * 2),
             );
-            overlay(&mut pixels, &digits(percent, size, fit, within)?, WHITE);
+            overlay(
+                &mut pixels,
+                &digits(percent, size, fit, within)?,
+                INK_ON_COLOUR,
+            );
         }
     }
     Some(pixels)

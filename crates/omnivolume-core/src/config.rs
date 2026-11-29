@@ -37,7 +37,7 @@ pub enum TrayIcon {
     NumberSmall,
     /// A battery that empties, green when full and turning red.
     Gauge,
-    /// That battery with the number inside.
+    /// A battery in the colour of the level, with the number inside.
     GaugeNumber,
 }
 
@@ -293,7 +293,8 @@ pub fn render(config: &Config) -> String {
          #   \"{ICON_BATTERY_SMALL}\": the same number, smaller.\n\
          #   \"{ICON_GAUGE}\":         a battery that empties, green when full and\n\
          #                    turning red.\n\
-         #   \"{ICON_GAUGE_NUMBER}\":  that battery with the number inside.\n\
+         #   \"{ICON_GAUGE_NUMBER}\":  a battery in the colour of the level (green\n\
+         #                    to red), with the number inside.\n\
          # The battery is only shown while its level is known; the OmniVolume\n\
          # icon the rest of the time.\n\
          {TRAY_ICON} = \"{icon}\"\n"

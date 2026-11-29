@@ -8,7 +8,7 @@ use omnivolume_win::badge::{self, Style};
 
 /// Icon sizes at 100, 125, 150 and 200 % display scale.
 const SIZES: [u16; 4] = [16, 20, 24, 32];
-const LEVELS: [u8; 6] = [100, 70, 41, 20, 8, 0];
+const LEVELS: [u8; 6] = [100, 67, 41, 20, 8, 0];
 const STYLES: [Style; 4] = [
     Style::Number,
     Style::NumberSmall,

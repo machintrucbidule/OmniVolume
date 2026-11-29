@@ -180,15 +180,17 @@ the program icon, whenever that level is known.** Four styles, chosen from
 a submenu: a number as large as the icon allows; the same at three quarters
 of that; a gauge; a gauge with the number inside. A number alone is light
 on a dark taskbar and dark on a light one, and orange from 20 % down. The
-gauge is green when full and turns red, by degrees, as it empties. The
-level is also a line of the tooltip and of the menu, whatever the icon
+gauge empties; it is green down to 80 %, then turns yellow and red by
+degrees. With the number inside, the whole battery takes that colour and
+the digits are dark. The level is also a line of the tooltip and of the menu, whatever the icon
 shows.
 Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning`,
 `config::what_is_written_is_read_back_the_same`.
-By hand, on 2026-11-29, for the large number: the menu line, the number at
-the display scale in use, the setting kept across a restart and undone from
-the menu. Not verified: the three other styles in the taskbar, the orange
-of a low level, and what the device reports while the headset is switched
+By hand, on 2026-11-29: the submenu; the large number, the small number
+and the gauge at the display scale in use; the setting kept across a
+restart and undone from the menu. Not verified: the gauge with the number
+in the taskbar (redrawn after a first try, chosen on a preview), the
+colours of a low level, and what the device reports while the headset is switched
 off. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
 and both taskbar colours, is drawn by `probe badge FILE.bmp`.
 
