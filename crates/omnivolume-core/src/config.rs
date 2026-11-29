@@ -18,6 +18,9 @@ const CHECK_UPDATES: &str = "check_updates";
 const TRAY_ICON: &str = "tray_icon";
 const ICON_LOGO: &str = "logo";
 const ICON_BATTERY: &str = "battery";
+const ICON_BATTERY_SMALL: &str = "battery_small";
+const ICON_GAUGE: &str = "gauge";
+const ICON_GAUGE_NUMBER: &str = "gauge_number";
 const OFF: &str = "off";
 const ON: &str = "on";
 
@@ -27,8 +30,25 @@ pub enum TrayIcon {
     /// The program's own icon.
     #[default]
     Logo,
-    /// The headset's battery level as a number, whenever it is known.
-    Battery,
+    /// The headset's battery level as a number, as large as the icon
+    /// allows. Like the three that follow, only while the level is known.
+    Number,
+    /// The same number, smaller.
+    NumberSmall,
+    /// A battery that empties, green when full and turning red.
+    Gauge,
+    /// That battery with the number inside.
+    GaugeNumber,
+}
+
+impl TrayIcon {
+    pub const ALL: [Self; 5] = [
+        Self::Logo,
+        Self::Number,
+        Self::NumberSmall,
+        Self::Gauge,
+        Self::GaugeNumber,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +211,10 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                 icon_seen = true;
                 config.tray_icon = match value {
                     ICON_LOGO => TrayIcon::Logo,
-                    ICON_BATTERY => TrayIcon::Battery,
+                    ICON_BATTERY => TrayIcon::Number,
+                    ICON_BATTERY_SMALL => TrayIcon::NumberSmall,
+                    ICON_GAUGE => TrayIcon::Gauge,
+                    ICON_GAUGE_NUMBER => TrayIcon::GaugeNumber,
                     _ => {
                         return Err(ConfigError::InvalidValue {
                             line,
@@ -228,7 +251,10 @@ pub fn render(config: &Config) -> String {
     let updates = if config.check_updates { ON } else { OFF };
     let icon = match config.tray_icon {
         TrayIcon::Logo => ICON_LOGO,
-        TrayIcon::Battery => ICON_BATTERY,
+        TrayIcon::Number => ICON_BATTERY,
+        TrayIcon::NumberSmall => ICON_BATTERY_SMALL,
+        TrayIcon::Gauge => ICON_GAUGE,
+        TrayIcon::GaugeNumber => ICON_GAUGE_NUMBER,
     };
     format!(
         "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
@@ -262,9 +288,14 @@ pub fn render(config: &Config) -> String {
          {CHECK_UPDATES} = \"{updates}\"\n\
          \n\
          # What the icon next to the clock shows.\n\
-         #   \"{ICON_LOGO}\":    the OmniVolume icon.\n\
-         #   \"{ICON_BATTERY}\": the headset's battery level, as a number, whenever it\n\
-         #              is known; the OmniVolume icon the rest of the time.\n\
+         #   \"{ICON_LOGO}\":          the OmniVolume icon.\n\
+         #   \"{ICON_BATTERY}\":       the headset's battery level, as a large number.\n\
+         #   \"{ICON_BATTERY_SMALL}\": the same number, smaller.\n\
+         #   \"{ICON_GAUGE}\":         a battery that empties, green when full and\n\
+         #                    turning red.\n\
+         #   \"{ICON_GAUGE_NUMBER}\":  that battery with the number inside.\n\
+         # The battery is only shown while its level is known; the OmniVolume\n\
+         # icon the rest of the time.\n\
          {TRAY_ICON} = \"{icon}\"\n"
     )
 }
@@ -279,7 +310,7 @@ mod tests {
             for volume_curve in [Curve::Linear, Curve::Gentle, Curve::Strong] {
                 for experimental_devices in [false, true] {
                     for check_updates in [false, true] {
-                        for tray_icon in [TrayIcon::Logo, TrayIcon::Battery] {
+                        for tray_icon in TrayIcon::ALL {
                             let config = Config {
                                 slider_grid,
                                 volume_curve,
@@ -314,6 +345,27 @@ mod tests {
                 tray_icon: TrayIcon::Logo,
             })
         );
+    }
+
+    #[test]
+    fn each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning() {
+        // "battery" was the only choice besides the logo in version 0.2.0.
+        for (word, tray_icon) in [
+            ("logo", TrayIcon::Logo),
+            ("battery", TrayIcon::Number),
+            ("battery_small", TrayIcon::NumberSmall),
+            ("gauge", TrayIcon::Gauge),
+            ("gauge_number", TrayIcon::GaugeNumber),
+        ] {
+            assert_eq!(
+                parse(&format!(
+                    "tray_icon = \"{word}\"
+"
+                ))
+                .map(|config| config.tray_icon),
+                Ok(tray_icon)
+            );
+        }
     }
 
     #[test]

@@ -43,7 +43,7 @@ never calls back by itself: when it needs to act later it exposes a
 | `output_watch` | Notification that the default output changed |
 | `keys` | Synthetic volume key press, to show the Windows volume indicator |
 | `tray` | Notification-area icon, its menu, and the message loop |
-| `badge` | Drawing a number as an icon: the battery level |
+| `badge` | Drawing the battery level as an icon: number, gauge, or both |
 | `startup` | Shortcut in the Startup folder |
 | `instance` | Single-instance guard |
 | `http` | HTTPS download through the client that ships with Windows |

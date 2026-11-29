@@ -18,31 +18,26 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, HICON, IDI_APPLICATION, IMAGE_ICON, IsWindow, LR_SHARED, LoadIconW,
-    LoadImageW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
-    SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WNDCLASSW,
+    GetWindowLongPtrW, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON, IsWindow, LR_SHARED, LoadIconW,
+    LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WNDCLASSW,
 };
 
-use crate::badge::{self, Icon};
+use crate::badge::{self, Icon, Style};
 
 /// Sent by the shell to the hidden window when the icon is clicked.
 const WM_TRAY: u32 = WM_APP + 1;
 /// Sent by [`Status::set`] to refresh the tooltip.
 const WM_STATUS: u32 = WM_APP + 2;
-/// Sent by [`Status::set_number`] to redraw the icon.
+/// Sent by [`Status::set_battery`] to redraw the icon.
 const WM_NUMBER: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
-/// From this level down, the number is drawn in the warning colour.
-const LOW_PERCENT: u8 = 20;
-// Digit colours: (normal, low) on a dark taskbar, then on a light one. The
-// warning colours are the two oranges of the program icon.
-const ON_DARK: ([u8; 3], [u8; 3]) = ([0xFF, 0xFF, 0xFF], [0xFF, 0x8A, 0x3D]);
-const ON_LIGHT: ([u8; 3], [u8; 3]) = ([0x1B, 0x1B, 0x1B], [0xD8, 0x43, 0x0A]);
 const MENU_QUIT: usize = 1;
-/// Menu identifier of the caller's item 0; item `n` is `MENU_ITEMS + n`.
+/// Menu identifier of the caller's item with id 0; the item with id `n` is
+/// `MENU_ITEMS + n`.
 const MENU_ITEMS: usize = 100;
 
 /// A clickable line of the menu, defined by the caller. An empty label
@@ -54,6 +49,39 @@ pub struct MenuItem {
     pub label: String,
     /// Shown with a check mark.
     pub checked: bool,
+    /// When not empty, the line opens these lines as a submenu instead of
+    /// being a command itself.
+    pub submenu: Vec<MenuItem>,
+}
+
+/// Adds `items` to `menu`, submenus included.
+///
+/// # Safety
+/// `menu` must be a live menu handle.
+unsafe fn append(menu: HMENU, items: &[MenuItem]) {
+    for item in items {
+        let label = wide(&item.label);
+        let check = if item.checked { MF_CHECKED } else { 0 };
+        // SAFETY: `menu` is live by contract; `label` is null-terminated
+        // and copied by the call; a submenu handle that could not be
+        // created is skipped, and one that is attached is destroyed with
+        // its parent.
+        unsafe {
+            if item.label.is_empty() {
+                AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+            } else if item.submenu.is_empty() {
+                let id = MENU_ITEMS + usize::from(item.id);
+                AppendMenuW(menu, MF_STRING | check, id, label.as_ptr());
+            } else {
+                let child = CreatePopupMenu();
+                if child.is_null() {
+                    continue;
+                }
+                append(child, &item.submenu);
+                AppendMenuW(menu, MF_POPUP | check, child as usize, label.as_ptr());
+            }
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -83,9 +111,9 @@ struct State {
     /// Called on the window's thread with the id of the clicked item.
     on_command: Box<dyn Fn(u16)>,
     icon: HICON,
-    /// The number to show instead of the program icon, if any.
-    number: Arc<Mutex<Option<u8>>>,
-    /// The icon drawn for that number; it must outlive its use by the shell.
+    /// The battery level to show instead of the program icon, and how.
+    battery: Arc<Mutex<Option<(u8, Style)>>>,
+    /// The icon drawn for that level; it must outlive its use by the shell.
     /// Never borrowed, only taken and put back: the window procedure can be
     /// entered again while it is running.
     drawn: Cell<Option<Icon>>,
@@ -133,24 +161,18 @@ impl State {
         unsafe { Shell_NotifyIconW(action, &raw const data) };
     }
 
-    /// Draws the icon for the number to show, or goes back to the program
+    /// Draws the icon for the battery level to show, or goes back to the program
     /// icon, and hands the result to the shell.
     fn redraw(&self, hwnd: HWND) {
-        let number = self.number.lock().map(|number| *number).unwrap_or(None);
-        let icon = number.and_then(|number| {
-            let (normal, low) = if badge::taskbar_is_light() {
-                ON_LIGHT
-            } else {
-                ON_DARK
-            };
-            let colour = if number <= LOW_PERCENT { low } else { normal };
+        let battery = self.battery.lock().map(|battery| *battery).unwrap_or(None);
+        let icon = battery.and_then(|(percent, style)| {
             // SAFETY: no preconditions.
             let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
-            badge::number_icon(
-                &number.to_string(),
+            badge::battery_icon(
+                percent,
+                style,
                 u16::try_from(size).unwrap_or(16),
-                colour,
-                badge::DIGITS,
+                badge::taskbar_is_light(),
             )
         });
         let previous = self.drawn.replace(icon);
@@ -177,7 +199,6 @@ impl State {
             .lock()
             .map(|items| items.clone())
             .unwrap_or_default();
-        let labels: Vec<Vec<u16>> = items.iter().map(|item| wide(&item.label)).collect();
         let quit = wide("Quit");
         let mut cursor = POINT { x: 0, y: 0 };
         // SAFETY: `menu` is a live menu handle destroyed at the end of this
@@ -189,14 +210,7 @@ impl State {
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line.as_ptr());
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-            for (index, (item, label)) in items.iter().zip(&labels).enumerate() {
-                if item.label.is_empty() {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-                    continue;
-                }
-                let check = if item.checked { MF_CHECKED } else { 0 };
-                AppendMenuW(menu, MF_STRING | check, MENU_ITEMS + index, label.as_ptr());
-            }
+            append(menu, &items);
             if !items.is_empty() {
                 AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             }
@@ -222,11 +236,11 @@ impl State {
         if command == MENU_QUIT {
             // SAFETY: `hwnd` is the live window this procedure runs for.
             unsafe { DestroyWindow(hwnd) };
-        } else if let Some(item) = command
+        } else if let Some(id) = command
             .checked_sub(MENU_ITEMS)
-            .and_then(|index| items.get(index))
+            .and_then(|id| u16::try_from(id).ok())
         {
-            (self.on_command)(item.id);
+            (self.on_command)(id);
         }
     }
 }
@@ -289,7 +303,7 @@ extern "system" fn window_proc(
 pub struct Status {
     text: Arc<Mutex<String>>,
     items: Arc<Mutex<Vec<MenuItem>>>,
-    number: Arc<Mutex<Option<u8>>>,
+    battery: Arc<Mutex<Option<(u8, Style)>>>,
     /// The window handle as an integer, so that the value can cross threads.
     hwnd: isize,
 }
@@ -310,14 +324,14 @@ impl Status {
         }
     }
 
-    /// Shows `number` in place of the program icon, or the program icon
-    /// again with `None`.
-    pub fn set_number(&self, number: Option<u8>) {
-        if let Ok(mut current) = self.number.lock() {
-            if *current == number {
+    /// Shows a battery level (percent, style) in place of the program icon,
+    /// or the program icon again with `None`.
+    pub fn set_battery(&self, battery: Option<(u8, Style)>) {
+        if let Ok(mut current) = self.battery.lock() {
+            if *current == battery {
                 return;
             }
-            *current = number;
+            *current = battery;
         }
         // SAFETY: posting to a window handle is allowed from any thread and
         // fails cleanly when the window no longer exists.
@@ -416,14 +430,14 @@ impl Tray {
 
         let text = Arc::new(Mutex::new(status.to_owned()));
         let items = Arc::new(Mutex::new(Vec::new()));
-        let number = Arc::new(Mutex::new(None));
+        let battery = Arc::new(Mutex::new(None));
         let state = Box::into_raw(Box::new(State {
             app_name: app_name.to_owned(),
             status: Arc::clone(&text),
             items: Arc::clone(&items),
             on_command: Box::new(on_command),
             icon,
-            number: Arc::clone(&number),
+            battery: Arc::clone(&battery),
             drawn: Cell::new(None),
             taskbar_created,
         }));
@@ -439,7 +453,7 @@ impl Tray {
             Status {
                 text,
                 items,
-                number,
+                battery,
                 hwnd: hwnd as isize,
             },
         ))

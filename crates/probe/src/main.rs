@@ -12,7 +12,6 @@ use std::process::ExitCode;
 
 use omnivolume_core::hid_path;
 use omnivolume_win::audio::{self, Endpoint};
-use omnivolume_win::badge::Font;
 use omnivolume_win::hid::{self, Field, FieldKind, Interface};
 
 pub(crate) const STEELSERIES_VID: u16 = 0x1038;
@@ -22,7 +21,7 @@ const USAGE: &str = "usage: probe hid list [--fields]
        probe audio list
        probe monitor [SECONDS]   (default 60)
        probe send NAME           (approved test reports only)
-       probe badge FILE.bmp [FACE:WEIGHT ...]   (preview of the battery number icon)";
+       probe badge FILE.bmp      (preview of the battery icon in every style)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,32 +62,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["badge", out, faces @ ..] => {
-            let fonts: Option<Vec<Font>> = faces
-                .iter()
-                .map(|spec| {
-                    let (face, weight) = spec.split_once(':')?;
-                    Some(Font {
-                        face,
-                        weight: weight.parse().ok()?,
-                    })
-                })
-                .collect();
-            let Some(mut fonts) = fonts else {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            };
-            if fonts.is_empty() {
-                fonts.push(omnivolume_win::badge::DIGITS);
+        ["badge", out] => match badge::run(std::path::Path::new(out)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
             }
-            match badge::run(std::path::Path::new(out), &fonts) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("error: {err}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        },
         ["audio", "list"] => match audio::endpoints() {
             Ok(endpoints) => {
                 print_audio_list(&endpoints);

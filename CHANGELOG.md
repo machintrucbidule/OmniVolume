@@ -7,6 +7,14 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Changed
+
+- "Show battery level as icon" becomes a "Tray icon" submenu with five
+  choices: the OmniVolume icon, the battery level as a large number (what
+  0.2.0 did), as a small number, as a gauge going from green to red, or as
+  a gauge with the number inside. A settings file written by 0.2.0 keeps
+  its meaning.
+
 ## [0.2.0]
 
 ### Added

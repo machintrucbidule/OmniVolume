@@ -1,37 +1,40 @@
-//! Preview sheet of the battery number icon: the same drawing code as the
-//! program, at the sizes of the usual display scales, on a dark and on a
-//! light taskbar.
+//! Preview sheet of the battery icon: the same drawing code as the program,
+//! in every style, at the sizes of the usual display scales, on a dark and
+//! on a light taskbar.
 
 use std::path::Path;
 
-use omnivolume_win::badge::{self, Font};
+use omnivolume_win::badge::{self, Style};
 
 /// Icon sizes at 100, 125, 150 and 200 % display scale.
 const SIZES: [u16; 4] = [16, 20, 24, 32];
-const TEXTS: [&str; 5] = ["70", "8", "100", "15", "41"];
-const CELL: usize = 40;
-/// (taskbar colour, digit colour).
-const THEMES: [([u8; 3], [u8; 3]); 2] = [
-    ([0x20, 0x20, 0x20], [0xFF, 0xFF, 0xFF]),
-    ([0xF3, 0xF3, 0xF3], [0x1B, 0x1B, 0x1B]),
+const LEVELS: [u8; 6] = [100, 70, 41, 20, 8, 0];
+const STYLES: [Style; 4] = [
+    Style::Number,
+    Style::NumberSmall,
+    Style::Gauge,
+    Style::GaugeNumber,
 ];
+const CELL: usize = 40;
+/// (taskbar colour, whether it counts as light).
+const THEMES: [([u8; 3], bool); 2] = [([0x20, 0x20, 0x20], false), ([0xF3, 0xF3, 0xF3], true)];
 
 #[derive(Debug, thiserror::Error)]
 pub enum BadgeError {
-    #[error("the icon for `{0}` at {1} px could not be drawn")]
-    Draw(String, u16),
+    #[error("the icon for {0} % at {1} px could not be drawn")]
+    Draw(u8, u16),
     #[error(transparent)]
     Write(#[from] std::io::Error),
 }
 
-/// Writes the sheet as a 24-bit BMP file: one row per typeface and theme.
-pub fn run(out: &Path, fonts: &[Font]) -> Result<(), BadgeError> {
-    let width = SIZES.len() * TEXTS.len() * CELL;
-    let height = fonts.len() * THEMES.len() * CELL;
+/// Writes the sheet as a 24-bit BMP file: one row per style and theme.
+pub fn run(out: &Path) -> Result<(), BadgeError> {
+    let width = SIZES.len() * LEVELS.len() * CELL;
+    let height = STYLES.len() * THEMES.len() * CELL;
     let mut sheet = vec![0u8; width * height * 3];
-    for (theme_index, (background, colour)) in THEMES.iter().enumerate() {
-        for (font_index, font) in fonts.iter().enumerate() {
-            let top = (theme_index * fonts.len() + font_index) * CELL;
+    for (theme_index, (background, light)) in THEMES.iter().enumerate() {
+        for (style_index, &style) in STYLES.iter().enumerate() {
+            let top = (theme_index * STYLES.len() + style_index) * CELL;
             for pixel in sheet[top * width * 3..(top + CELL) * width * 3]
                 .as_chunks_mut::<3>()
                 .0
@@ -39,13 +42,13 @@ pub fn run(out: &Path, fonts: &[Font]) -> Result<(), BadgeError> {
                 *pixel = *background;
             }
             for (size_index, &size) in SIZES.iter().enumerate() {
-                for (text_index, text) in TEXTS.iter().enumerate() {
+                for (level_index, &level) in LEVELS.iter().enumerate() {
                     let side = usize::from(size);
-                    let left = (size_index * TEXTS.len() + text_index) * CELL + (CELL - side) / 2;
-                    let icon = badge::number_icon(text, size, *colour, *font)
-                        .ok_or_else(|| BadgeError::Draw((*text).to_owned(), size))?;
+                    let left = (size_index * LEVELS.len() + level_index) * CELL + (CELL - side) / 2;
+                    let icon = badge::battery_icon(level, style, size, *light)
+                        .ok_or(BadgeError::Draw(level, size))?;
                     let pixels = badge::preview(&icon, size, *background)
-                        .ok_or_else(|| BadgeError::Draw((*text).to_owned(), size))?;
+                        .ok_or(BadgeError::Draw(level, size))?;
                     for y in 0..side {
                         let to = ((top + (CELL - side) / 2 + y) * width + left) * 3;
                         sheet[to..to + side * 3]

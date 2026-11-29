@@ -38,7 +38,8 @@ The protocol used was worked out by observation; see
   of the headset's. Switch to your speakers and it waits; when it comes back, the
   quieter of the two sides wins, so the sound never gets louder by itself.
 - **Battery level.** The headset's charge is in the tooltip and in the menu, and the
-  tray icon can show it as a number instead of the OmniVolume icon (your choice).
+  tray icon can show it instead of the OmniVolume icon: as a number, large or small,
+  as a gauge that goes from green to red, or as both (your choice).
 - **From the tray icon.** No window: everything is in the menu of the orange icon next
   to the clock, including starting with Windows.
 - **Updates in one click.** A newer version is offered in the menu, downloaded and
@@ -112,9 +113,12 @@ be behind the **^** arrow of the taskbar. The menu holds everything:
   follows the headset's 57 levels exactly: every notch moves it, every key press is one
   level, and the percentages shown are uneven;
 - **Volume curve**: linear, louder at low levels, or much louder at low levels;
-- **Show battery level as icon**: the icon becomes the headset's battery level, as a
-  number, light or dark like the taskbar and orange from 20 % down. The OmniVolume
-  icon comes back while the level is not known (headset unplugged or switched off);
+- **Tray icon**: what the icon shows. The OmniVolume icon (the default), or the
+  headset's battery level as a large number, a small number, a gauge, or a gauge
+  with the number inside. A number alone is light or dark like the taskbar, and
+  orange from 20 % down; the gauge is green when full and turns red as it empties.
+  The OmniVolume icon comes back while the level is not known (headset unplugged or
+  switched off);
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;
 - **Check for updates**, which becomes **Update to x.y.z** when a newer version is
   published;

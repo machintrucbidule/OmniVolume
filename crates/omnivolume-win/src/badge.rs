@@ -1,9 +1,9 @@
-//! An icon made of a short number, drawn at run time: the battery level
-//! shown in the notification area.
+//! The battery level as an icon drawn at run time, for the notification
+//! area: a number, a gauge, or both.
 //!
-//! The digits are drawn by Windows' own text renderer, as large as the icon
-//! allows, then centred. Only their shape is kept: the colour is the
-//! caller's, so that the number can match the taskbar.
+//! The digits are drawn by Windows' own text renderer, as large as their
+//! place allows, then centred; only their shape is kept, and coloured here.
+//! The gauge is drawn by this module, several samples per pixel.
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
@@ -24,15 +24,15 @@ const INK: u8 = 48;
 
 /// The typeface of the digits.
 #[derive(Debug, Clone, Copy)]
-pub struct Font<'a> {
-    pub face: &'a str,
+struct Font<'a> {
+    face: &'a str,
     /// 400 is regular, 600 semi-bold, 700 bold.
-    pub weight: i32,
+    weight: i32,
 }
 
 /// Narrow, sturdy digits: two of them fill a square icon, and three still
 /// fit. Part of Windows since Windows 10 version 1709.
-pub const DIGITS: Font<'static> = Font {
+const DIGITS: Font<'static> = Font {
     face: "Bahnschrift SemiBold Condensed",
     weight: 600,
 };
@@ -195,14 +195,23 @@ fn draw(canvas: &mut Canvas, text: &[u16], font: Font, height: i32, x: i32, y: i
     String::from_utf16_lossy(&used).eq_ignore_ascii_case(font.face)
 }
 
+/// A rectangle in whole pixels: left, top, width, height.
+type Rect = (usize, usize, usize, usize);
+
 /// The shape of `text` as coverage values, one byte per pixel of a square
-/// of `size` pixels: the largest size of `font` at which the text fits,
-/// centred.
-fn shape(text: &str, size: usize, font: Font) -> Option<Vec<u8>> {
+/// of `size` pixels: the largest size of `font` at which the text is no
+/// larger than `fit` (width, height), centred in `within`.
+fn shape(
+    text: &str,
+    size: usize,
+    fit: (usize, usize),
+    within: Rect,
+    font: Font,
+) -> Option<Vec<u8>> {
     let units: Vec<u16> = text.encode_utf16().collect();
-    let (width, height) = (size * 4, size * 3);
+    let (width, height) = (size * 5, size * 4);
     let mut canvas = Canvas::new(width, height)?;
-    let origin = i32::try_from(size / 2).ok()?;
+    let origin = i32::try_from(size).ok()?;
     let tallest = i32::try_from(size * 2).ok()?;
     for font_height in (4..=tallest).rev() {
         if !draw(&mut canvas, &units, font, font_height, origin, origin) {
@@ -212,13 +221,13 @@ fn shape(text: &str, size: usize, font: Font) -> Option<Vec<u8>> {
         let Some((left, top, ink_width, ink_height)) = ink_box(pixels, width) else {
             continue;
         };
-        if ink_width > size || ink_height > size {
+        if ink_width > fit.0 || ink_height > fit.1 {
             continue;
         }
         // Where the icon's top-left corner falls on the canvas. The canvas
-        // has more than `size` pixels of margin on every side of the text.
-        let from_x = left.checked_sub((size - ink_width) / 2)?;
-        let from_y = top.checked_sub((size - ink_height) / 2)?;
+        // has `size` pixels of margin on every side of the text.
+        let from_x = left.checked_sub(within.0 + within.2.saturating_sub(ink_width) / 2)?;
+        let from_y = top.checked_sub(within.1 + within.3.saturating_sub(ink_height) / 2)?;
         let mut coverage = vec![0u8; size * size];
         for y in 0..size {
             for x in 0..size {
@@ -229,6 +238,13 @@ fn shape(text: &str, size: usize, font: Font) -> Option<Vec<u8>> {
         return Some(coverage);
     }
     None
+}
+
+/// The digits of `percent`, with the fallback typeface when the wanted one
+/// is not installed.
+fn digits(percent: u8, size: usize, fit: (usize, usize), within: Rect) -> Option<Vec<u8>> {
+    let text = percent.to_string();
+    shape(&text, size, fit, within, DIGITS).or_else(|| shape(&text, size, fit, within, FALLBACK))
 }
 
 /// An icon owned by this program, destroyed when dropped.
@@ -249,15 +265,285 @@ impl Drop for Icon {
     }
 }
 
-/// A square icon of `size` pixels showing `text` in the colour `rgb`, on a
-/// transparent background. `None` when Windows cannot draw it.
+/// How the battery level is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    /// The number alone, as large as the icon allows.
+    Number,
+    /// The number alone, at three quarters of that.
+    NumberSmall,
+    /// A battery that empties, green when full and turning red.
+    Gauge,
+    /// The same battery, taller, with the number inside.
+    GaugeNumber,
+}
+
+/// From this level down, a number alone is drawn in the warning colour.
+const LOW_PERCENT: u8 = 20;
+// Colours of a number alone and of the outline of the gauge: (normal, low)
+// on a dark taskbar, then on a light one. The warning colours are the two
+// oranges of the program icon.
+const ON_DARK: ([u8; 3], [u8; 3]) = ([0xFF, 0xFF, 0xFF], [0xFF, 0x8A, 0x3D]);
+const ON_LIGHT: ([u8; 3], [u8; 3]) = ([0x1B, 0x1B, 0x1B], [0xD8, 0x43, 0x0A]);
+// Colours of the gauge when empty, half full and full; every level in
+// between is a blend of its two neighbours.
+const GAUGE: [[u8; 3]; 3] = [[0xE5, 0x48, 0x4D], [0xF2, 0xC0, 0x37], [0x3D, 0xBF, 0x5F]];
+// The same, darker, behind white digits.
+const GAUGE_BEHIND: [[u8; 3]; 3] = [[0xC4, 0x36, 0x2C], [0xB0, 0x76, 0x12], [0x23, 0x8B, 0x45]];
+/// The part of the battery that is used up, behind white digits.
+const USED_BEHIND: [u8; 3] = [0x50, 0x50, 0x50];
+const WHITE: [u8; 3] = [0xFF, 0xFF, 0xFF];
+
+/// The colour of a gauge filled to `percent`.
+fn gauge_colour(stops: [[u8; 3]; 3], percent: u8) -> [u8; 3] {
+    let percent = u32::from(percent.min(100));
+    let (from, to, part) = if percent < 50 {
+        (stops[0], stops[1], percent)
+    } else {
+        (stops[1], stops[2], percent - 50)
+    };
+    std::array::from_fn(|channel| {
+        let blend = (u32::from(from[channel]) * (50 - part) + u32::from(to[channel]) * part) / 50;
+        u8::try_from(blend).unwrap_or(u8::MAX)
+    })
+}
+
+/// Subdivisions of a pixel, each way, when drawing the gauge.
+const SUB: i32 = 4;
+/// Lengths below are in eighths of a pixel, so that half subdivisions can
+/// be expressed in whole numbers.
+const PX: i32 = 8;
+
+/// The nearest whole pixel, in eighths.
+fn snap(eighths: i32) -> i32 {
+    (eighths + PX / 2) / PX * PX
+}
+
+/// A rectangle with rounded corners, in eighths of a pixel.
+#[derive(Clone, Copy)]
+struct Rounded {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    radius: i32,
+}
+
+impl Rounded {
+    fn contains(self, x: i32, y: i32) -> bool {
+        if x < self.left || x >= self.right || y < self.top || y >= self.bottom {
+            return false;
+        }
+        let dx = (self.left + self.radius - x)
+            .max(x - (self.right - self.radius))
+            .max(0);
+        let dy = (self.top + self.radius - y)
+            .max(y - (self.bottom - self.radius))
+            .max(0);
+        dx * dx + dy * dy <= self.radius * self.radius
+    }
+
+    fn inset(self, by: i32) -> Self {
+        Self {
+            left: self.left + by,
+            top: self.top + by,
+            right: self.right - by,
+            bottom: self.bottom - by,
+            radius: (self.radius - by).max(0),
+        }
+    }
+}
+
+/// Fills a square of `size` pixels from `paint`, which says what colour, if
+/// any, is at a point given in eighths of a pixel. Each pixel is the
+/// average of its subdivisions. 4 bytes per pixel: red, green, blue, alpha.
+fn rasterise(size: usize, paint: impl Fn(i32, i32) -> Option<[u8; 3]>) -> Vec<u8> {
+    let step = PX / SUB;
+    let samples = u32::try_from(SUB * SUB).unwrap_or(1);
+    let side = i32::try_from(size).unwrap_or(0);
+    let mut pixels = Vec::with_capacity(size * size * 4);
+    for y in 0..side {
+        for x in 0..side {
+            let mut sum = [0u32; 3];
+            let mut hits = 0u32;
+            for sub_y in 0..SUB {
+                for sub_x in 0..SUB {
+                    let at_x = x * PX + sub_x * step + step / 2;
+                    let at_y = y * PX + sub_y * step + step / 2;
+                    if let Some(colour) = paint(at_x, at_y) {
+                        hits += 1;
+                        for (total, part) in sum.iter_mut().zip(colour) {
+                            *total += u32::from(part);
+                        }
+                    }
+                }
+            }
+            let channel = |total: u32| u8::try_from(total / hits.max(1)).unwrap_or(u8::MAX);
+            pixels.extend_from_slice(&[
+                channel(sum[0]),
+                channel(sum[1]),
+                channel(sum[2]),
+                u8::try_from(hits * 255 / samples).unwrap_or(u8::MAX),
+            ]);
+        }
+    }
+    pixels
+}
+
+/// Lays `coverage` over `pixels` in the colour `rgb`.
+fn overlay(pixels: &mut [u8], coverage: &[u8], rgb: [u8; 3]) {
+    for (pixel, &cover) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(coverage) {
+        let (cover, under) = (u32::from(cover), u32::from(pixel[3]));
+        // What is left of the pixel below once the text is over it.
+        let kept = under * (255 - cover) / 255;
+        let alpha = cover + kept;
+        if alpha == 0 {
+            continue;
+        }
+        for (below, over) in pixel.iter_mut().zip(rgb) {
+            let blend = (u32::from(over) * cover + u32::from(*below) * kept) / alpha;
+            *below = u8::try_from(blend).unwrap_or(u8::MAX);
+        }
+        pixel[3] = u8::try_from(alpha).unwrap_or(u8::MAX);
+    }
+}
+
+/// The battery drawn lying down, its tip to the right: an outline in the
+/// colour `line`, and inside it a bar whose length and colour follow
+/// `percent`.
+fn gauge(size: usize, percent: u8, line: [u8; 3]) -> Vec<u8> {
+    let side = i32::try_from(size).unwrap_or(0);
+    // One sixteenth of the icon, in eighths of a pixel.
+    let unit = side * PX / 16;
+    let stroke = snap(unit).max(PX);
+    let height = snap(unit * 9);
+    let top = snap((side * PX - height) / 2);
+    let body = Rounded {
+        left: 0,
+        top,
+        right: snap(unit * 14),
+        bottom: top + height,
+        radius: unit * 2,
+    };
+    let hollow = body.inset(stroke);
+    let tip_height = snap(unit * 4);
+    let tip = Rounded {
+        left: body.right,
+        top: snap((side * PX - tip_height) / 2),
+        right: (body.right + snap(unit * 3 / 2).max(PX)).min(side * PX),
+        bottom: snap((side * PX - tip_height) / 2) + tip_height,
+        radius: unit / 2,
+    };
+    let bar = hollow.inset(stroke);
+    let length = bar.right - bar.left;
+    // Whole pixels, and never empty-looking while some charge is left.
+    let filled = snap(length * i32::from(percent.min(100)) / 100)
+        .max(if percent > 0 { PX } else { 0 })
+        .min(length);
+    let colour = gauge_colour(GAUGE, percent);
+    rasterise(size, |x, y| {
+        if bar.contains(x, y) && x < bar.left + filled {
+            Some(colour)
+        } else if (body.contains(x, y) && !hollow.contains(x, y)) || tip.contains(x, y) {
+            Some(line)
+        } else {
+            None
+        }
+    })
+}
+
+/// The battery as a tile that fills the icon, its tip to the right, coloured
+/// up to `percent`; and the rectangle left for the digits.
+fn gauge_tile(size: usize, percent: u8) -> (Vec<u8>, Rect) {
+    let side = i32::try_from(size).unwrap_or(0);
+    let unit = side * PX / 16;
+    let body = Rounded {
+        left: 0,
+        top: snap(unit),
+        right: snap(unit * 14),
+        bottom: side * PX - snap(unit),
+        radius: unit * 3,
+    };
+    let tip_height = snap(unit * 6);
+    let tip = Rounded {
+        left: body.right,
+        top: snap((side * PX - tip_height) / 2),
+        right: (body.right + snap(unit * 3 / 2).max(PX)).min(side * PX),
+        bottom: snap((side * PX - tip_height) / 2) + tip_height,
+        radius: unit / 2,
+    };
+    let length = body.right - body.left;
+    let filled = snap(length * i32::from(percent.min(100)) / 100);
+    let colour = gauge_colour(GAUGE_BEHIND, percent);
+    let pixels = rasterise(size, |x, y| {
+        if body.contains(x, y) {
+            Some(if x < filled { colour } else { USED_BEHIND })
+        } else if tip.contains(x, y) {
+            Some(if percent >= 100 { colour } else { USED_BEHIND })
+        } else {
+            None
+        }
+    });
+    let whole = |eighths: i32| usize::try_from(eighths / PX).unwrap_or(0);
+    let within = (
+        whole(body.left),
+        whole(body.top),
+        whole(body.right - body.left),
+        whole(body.bottom - body.top),
+    );
+    (pixels, within)
+}
+
+/// The pixels of the icon for `percent` in `style`: 4 bytes per pixel (red,
+/// green, blue, alpha), top row first.
+fn battery_pixels(percent: u8, style: Style, size: usize, light_taskbar: bool) -> Option<Vec<u8>> {
+    let (normal, low) = if light_taskbar { ON_LIGHT } else { ON_DARK };
+    let alone = if percent <= LOW_PERCENT { low } else { normal };
+    let whole = (0, 0, size, size);
+    let mut pixels = vec![0u8; size * size * 4];
+    match style {
+        Style::Number => {
+            overlay(
+                &mut pixels,
+                &digits(percent, size, (size, size), whole)?,
+                alone,
+            );
+        }
+        Style::NumberSmall => {
+            let side = (size * 3).div_ceil(4);
+            overlay(
+                &mut pixels,
+                &digits(percent, size, (side, side), whole)?,
+                alone,
+            );
+        }
+        Style::Gauge => pixels = gauge(size, percent, normal),
+        Style::GaugeNumber => {
+            let (tile, within) = gauge_tile(size, percent);
+            pixels = tile;
+            // A margin of one sixteenth of the icon, at least a pixel, on
+            // each side of the digits; a little more above and below.
+            let margin = (size / 16).max(1);
+            let fit = (
+                within.2.saturating_sub(margin * 2),
+                within.3.saturating_sub(margin * 3),
+            );
+            overlay(&mut pixels, &digits(percent, size, fit, within)?, WHITE);
+        }
+    }
+    Some(pixels)
+}
+
+/// A square icon of `size` pixels showing the battery level `percent` in
+/// `style`, for a light or a dark taskbar. `None` when Windows cannot draw
+/// it.
 #[must_use]
-pub fn number_icon(text: &str, size: u16, rgb: [u8; 3], font: Font) -> Option<Icon> {
+pub fn battery_icon(percent: u8, style: Style, size: u16, light_taskbar: bool) -> Option<Icon> {
     let size = usize::from(size);
-    if size == 0 || text.is_empty() {
+    if size == 0 {
         return None;
     }
-    let coverage = shape(text, size, font).or_else(|| shape(text, size, FALLBACK))?;
+    let source = battery_pixels(percent, style, size, light_taskbar)?;
     let (colour, bits) = dib(size, size)?;
     // One bit per pixel, rows padded to 16 bits. All zero: the transparency
     // comes from the alpha values of the colour bitmap.
@@ -269,8 +555,9 @@ pub fn number_icon(text: &str, size: u16, rgb: [u8; 3], font: Font) -> Option<Ic
     // copies them, and are deleted once afterwards.
     let icon = unsafe {
         let pixels = std::slice::from_raw_parts_mut(bits, size * size * 4);
-        for (pixel, &alpha) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(&coverage) {
-            *pixel = [rgb[2], rgb[1], rgb[0], alpha];
+        let source = source.as_chunks::<4>().0;
+        for (pixel, from) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(source) {
+            *pixel = [from[2], from[1], from[0], from[3]];
         }
         let mask = CreateBitmap(side, side, 1, 1, mask_bits.as_ptr().cast());
         let info = ICONINFO {

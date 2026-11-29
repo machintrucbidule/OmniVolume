@@ -32,6 +32,7 @@ use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
 use omnivolume_core::update::Version;
 use omnivolume_win::audio_watch::Watcher;
+use omnivolume_win::badge::Style;
 use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
@@ -59,7 +60,12 @@ const MENU_CURVE_GENTLE: u16 = 7;
 const MENU_CURVE_STRONG: u16 = 8;
 const MENU_INSTALL_UPDATE: u16 = 9;
 const MENU_CHECK_UPDATES: u16 = 10;
-const MENU_BATTERY_ICON: u16 = 11;
+/// The first of the tray icon choices; they follow in the order of
+/// `TrayIcon::ALL`.
+const MENU_TRAY_ICON: u16 = 11;
+const MENU_TRAY_ICON_LAST: u16 = 15;
+/// Not a command: the line that opens the tray icon choices.
+const MENU_TRAY_ICON_GROUP: u16 = 16;
 /// Not a command: draws a line between groups.
 const MENU_SEPARATOR: u16 = 0;
 
@@ -502,7 +508,22 @@ fn menu_items(
         id,
         label: label.to_owned(),
         checked,
+        submenu: Vec::new(),
     };
+    let icons = TrayIcon::ALL
+        .iter()
+        .zip(MENU_TRAY_ICON..=MENU_TRAY_ICON_LAST)
+        .map(|(&choice, id)| {
+            let label = match choice {
+                TrayIcon::Logo => "OmniVolume icon",
+                TrayIcon::Number => "Battery level, large number",
+                TrayIcon::NumberSmall => "Battery level, small number",
+                TrayIcon::Gauge => "Battery gauge",
+                TrayIcon::GaugeNumber => "Battery gauge with number",
+            };
+            item(id, label, choice == tray_icon)
+        })
+        .collect();
     let update_line = match update {
         Some(version) => item(MENU_INSTALL_UPDATE, &format!("Update to {version}"), false),
         None => item(MENU_CHECK_UPDATES, "Check for updates", false),
@@ -537,11 +558,10 @@ fn menu_items(
             curve == Curve::Strong,
         ),
         item(MENU_SEPARATOR, "", false),
-        item(
-            MENU_BATTERY_ICON,
-            "Show battery level as icon",
-            tray_icon == TrayIcon::Battery,
-        ),
+        MenuItem {
+            submenu: icons,
+            ..item(MENU_TRAY_ICON_GROUP, "Tray icon", false)
+        },
         item(
             MENU_START_WITH_WINDOWS,
             "Start with Windows",
@@ -633,6 +653,19 @@ fn attach(generation: u32, tx: &Sender<Message>) -> Output {
             none(format!("{short} (not readable)"))
         }
     }
+}
+
+/// What the icon shows: the battery level and its style, or the program
+/// icon (`None`) when that is the choice or while the level is not known.
+fn badge(tray_icon: TrayIcon, battery: Option<Battery>) -> Option<(u8, Style)> {
+    let style = match tray_icon {
+        TrayIcon::Logo => return None,
+        TrayIcon::Number => Style::Number,
+        TrayIcon::NumberSmall => Style::NumberSmall,
+        TrayIcon::Gauge => Style::Gauge,
+        TrayIcon::GaugeNumber => Style::GaugeNumber,
+    };
+    level(battery).map(|percent| (percent, style))
 }
 
 /// The headset's charge in percent, when it is known and can be shown.
@@ -871,11 +904,11 @@ fn run(
                     controller.set_curve(curve),
                 )
             }
-            Message::Menu(MENU_BATTERY_ICON) => {
-                tray_icon = match tray_icon {
-                    TrayIcon::Logo => TrayIcon::Battery,
-                    TrayIcon::Battery => TrayIcon::Logo,
+            Message::Menu(command @ MENU_TRAY_ICON..=MENU_TRAY_ICON_LAST) => {
+                let Some(&choice) = TrayIcon::ALL.get(usize::from(command - MENU_TRAY_ICON)) else {
+                    continue;
                 };
+                tray_icon = choice;
                 config.tray_icon = tray_icon;
                 config_problem = if dry_run { None } else { save_config(&config) };
                 status.set_items(menu_items(grid, curve, tray_icon, update));
@@ -886,7 +919,7 @@ fn run(
                     config_problem.as_ref(),
                     level(battery),
                 ));
-                status.set_number(level(battery).filter(|_| tray_icon == TrayIcon::Battery));
+                status.set_battery(badge(tray_icon, battery));
                 say!("tray icon: {tray_icon:?}");
                 continue;
             }
@@ -902,7 +935,7 @@ fn run(
                     config_problem.as_ref(),
                     level(battery),
                 ));
-                status.set_number(level(battery).filter(|_| tray_icon == TrayIcon::Battery));
+                status.set_battery(badge(tray_icon, battery));
                 let stamp = clock.0.elapsed().as_secs_f64();
                 println!(
                     "[{stamp:9.3}] battery: headset {} %, base {} %, power state {:#04x}",
@@ -1022,7 +1055,7 @@ fn run(
                 notable = true;
                 device = "Headset not found";
                 battery = None;
-                status.set_number(None);
+                status.set_battery(None);
                 status.set(&status_text(
                     device,
                     dry_run,
