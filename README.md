@@ -37,6 +37,8 @@ The protocol used was worked out by observation; see
 - **Follows the output.** OmniVolume only acts while the default Windows output is one
   of the headset's. Switch to your speakers and it waits; when it comes back, the
   quieter of the two sides wins, so the sound never gets louder by itself.
+- **Battery level.** The headset's charge is in the tooltip and in the menu, and the
+  tray icon can show it as a number instead of the OmniVolume icon (your choice).
 - **From the tray icon.** No window: everything is in the menu of the orange icon next
   to the clock, including starting with Windows.
 - **Updates in one click.** A newer version is offered in the menu, downloaded and
@@ -99,16 +101,20 @@ choose **Keep**. Each release publishes the SHA-256 digest of the file
 
 ## Using it
 
-Click the orange OmniVolume icon next to the clock (either button). If you do not see it, it may
+Click the OmniVolume icon next to the clock (either button). If you do not see it, it may
 be behind the **^** arrow of the taskbar. The menu holds everything:
 
-- the version, whether the headset is connected, and the output followed;
+- the version, whether the headset is connected, its battery level, and the output
+  followed;
 - **Slider on even percentages** or **Slider on headset levels**: where the Windows
   slider is placed. On even percentages (the default) it stays on the 2 % steps of the
   volume keys, and about one wheel notch in nine does not move it. On headset levels it
   follows the headset's 57 levels exactly: every notch moves it, every key press is one
   level, and the percentages shown are uneven;
 - **Volume curve**: linear, louder at low levels, or much louder at low levels;
+- **Show battery level as icon**: the icon becomes the headset's battery level, as a
+  number, light or dark like the taskbar and orange from 20 % down. The OmniVolume
+  icon comes back while the level is not known (headset unplugged or switched off);
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;
 - **Check for updates**, which becomes **Update to x.y.z** when a newer version is
   published;
@@ -172,6 +178,9 @@ only.
   the Windows slider is applied to it.
 - Windows mute is left to Windows. Turning a wheel lifts it, like a volume key does.
 - ChatMix is not handled; SteelSeries GG keeps doing it.
+- The battery level is only read on the Arctis Nova Pro Omni. A Nova Elite is listened
+  to but never asked, so its level only appears once it changes; the other models show
+  none.
 - Outputs are recognised by name ("SteelSeries", "Sonar" or "Arctis"). A Sonar output
   routed to something other than the headset is still followed.
 - While the headset is unplugged, OmniVolume sleeps until Windows reports that a device
@@ -196,7 +205,7 @@ build `OmniVolume.exe` and publish it with its SHA-256 digest.
 | Path | Content |
 |---|---|
 | `crates/omnivolume-core` | Pure logic: protocol, volume mapping and curves, loop prevention, reconnection, settings, log file, updates |
-| `crates/omnivolume-win` | Windows plumbing: HID, Core Audio, tray icon, startup shortcut, HTTPS |
+| `crates/omnivolume-win` | Windows plumbing: HID, Core Audio, tray icon and battery number, startup shortcut, HTTPS |
 | `crates/omnivolume` | The program: wiring, menu, updater |
 | `crates/probe` | The read-only diagnostic tool used to work out the protocol |
 | `scripts/` | Git hooks, privacy and history checks, measurement, icon rendering |

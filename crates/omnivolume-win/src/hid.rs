@@ -239,6 +239,11 @@ pub struct Reader {
     buf: Vec<u8>,
 }
 
+// SAFETY: a `Reader` owns its file handle and its buffer. A kernel handle is
+// not tied to the thread that opened it, and moving the `Reader` leaves no
+// other user of either behind.
+unsafe impl Send for Reader {}
+
 impl Reader {
     /// Opens `path` for reading only. `input_report_len` is the collection's
     /// input report length in bytes, report id included.

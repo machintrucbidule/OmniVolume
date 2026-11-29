@@ -20,6 +20,19 @@ pub enum Support {
     Experimental,
 }
 
+/// How the battery level of a model is learnt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatterySource {
+    /// Asked once when the headset connects, then taken from what the
+    /// device announces by itself. Checked on real hardware.
+    Query,
+    /// Only taken from what the device announces by itself: nothing is sent
+    /// to ask. For a model of the same family that nobody tried.
+    Listen,
+    /// Not known for this model: nothing is asked, nothing is shown.
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
     pub product_id: u16,
@@ -27,6 +40,7 @@ pub struct Model {
     pub support: Support,
     /// How this model is told its volume.
     pub command: VolumeCommand,
+    pub battery: BatterySource,
 }
 
 pub const MODELS: &[Model] = &[
@@ -35,48 +49,56 @@ pub const MODELS: &[Model] = &[
         name: "Arctis Nova Pro Omni",
         support: Support::Verified,
         command: VolumeCommand::Omni,
+        battery: BatterySource::Query,
     },
     Model {
         product_id: 0x2244,
         name: "Arctis Nova Elite",
         support: Support::Experimental,
         command: VolumeCommand::Omni,
+        battery: BatterySource::Listen,
     },
     Model {
         product_id: 0x2270,
         name: "Arctis Nova Elite (Sage & Gold)",
         support: Support::Experimental,
         command: VolumeCommand::Omni,
+        battery: BatterySource::Listen,
     },
     Model {
         product_id: 0x12E0,
         name: "Arctis Nova Pro Wireless",
         support: Support::Experimental,
         command: VolumeCommand::NovaProWireless,
+        battery: BatterySource::Unknown,
     },
     Model {
         product_id: 0x12E5,
         name: "Arctis Nova Pro Wireless X",
         support: Support::Experimental,
         command: VolumeCommand::NovaProWireless,
+        battery: BatterySource::Unknown,
     },
     Model {
         product_id: 0x225D,
         name: "Arctis Nova Pro Wireless X",
         support: Support::Experimental,
         command: VolumeCommand::NovaProWireless,
+        battery: BatterySource::Unknown,
     },
     Model {
         product_id: 0x12CB,
         name: "Arctis Nova Pro (GameDAC Gen 2)",
         support: Support::Experimental,
         command: VolumeCommand::NovaProWireless,
+        battery: BatterySource::Unknown,
     },
     Model {
         product_id: 0x12CD,
         name: "Arctis Nova Pro (GameDAC Gen 2)",
         support: Support::Experimental,
         command: VolumeCommand::NovaProWireless,
+        battery: BatterySource::Unknown,
     },
 ];
 
@@ -136,6 +158,19 @@ mod tests {
             assert_eq!(model.command, command, "{}", model.name);
         }
         assert_eq!(MODELS.len(), 8);
+    }
+
+    #[test]
+    fn only_the_checked_headset_is_asked_for_its_battery() {
+        // Asking sends a report: that is only done where it was confirmed.
+        for model in MODELS {
+            let expected = match (model.support, model.command) {
+                (Support::Verified, _) => BatterySource::Query,
+                (Support::Experimental, VolumeCommand::Omni) => BatterySource::Listen,
+                (Support::Experimental, VolumeCommand::NovaProWireless) => BatterySource::Unknown,
+            };
+            assert_eq!(model.battery, expected, "{}", model.name);
+        }
     }
 
     #[test]

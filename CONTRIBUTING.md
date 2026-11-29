@@ -13,7 +13,8 @@ rules, most of them about not harming anyone's headset.
   settings; see the warning in [docs/protocol.md](docs/protocol.md).
 - Models other than the Omni are sent a volume command taken from public
   sources, or assumed from the Omni, and are marked as untested in the
-  program. Nothing else is ever sent to them. A model is marked as verified
+  program. Nothing else is ever sent to them: the status query that gives
+  the battery level only goes to the Omni, where it was confirmed. A model is marked as verified
   only once someone has checked reading and writing on the real device.
 
 ## Getting another headset supported

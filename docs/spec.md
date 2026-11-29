@@ -127,6 +127,19 @@ Not verified: anything about the models other than the Omni, for lack of
 hardware. What is sent to them comes from public sources or from the
 assumption that they behave like the Omni; nobody has confirmed it.
 
+**R25. The headset's battery level is known as soon as the headset
+connects, then follows what the device announces. Only the model checked on
+real hardware is asked for it; a model of the same family is only listened
+to; nothing is shown for a headset that cannot be reached or for a value
+that is not a percentage.**
+Tests: `protocol::the_status_query_is_the_one_the_device_answered`,
+`protocol::the_status_reply_gives_the_level_its_owner_read_on_the_device`,
+`protocol::other_reports_of_the_command_collection_are_not_battery_levels`,
+`protocol::no_level_is_shown_for_a_headset_that_is_away_or_a_value_out_of_range`,
+`protocol::captured_reports_decode_to_the_observed_events`,
+`devices::only_the_checked_headset_is_asked_for_its_battery`.
+By hand: the level shown against the one the headset gives.
+
 **R16. A lost headset is looked for again for about ten seconds, with a
 growing delay, then waited for: the search resumes when Windows reports
 that a HID interface appeared. A failed write counts as a loss.**
@@ -160,6 +173,16 @@ and local time of the lines.
 **R19. The program has no window; its state and its settings are in the
 menu of a notification-area icon.**
 By hand only: the icon, the tooltip, every menu line, Quit.
+
+**R26. On request, the icon shows the headset's battery level as a number
+instead of the program icon, whenever that level is known.** The digits are
+as large as the icon allows, light on a dark taskbar and dark on a light
+one, and orange from 20 % down. The level is also a line of the tooltip
+and of the menu, whatever the icon shows.
+By hand only: the menu line, the number at the display scale in use, the
+return to the program icon when the headset is away. A preview of the
+number at 16, 20, 24 and 32 pixels on both taskbar colours is drawn by
+`probe badge FILE.bmp`.
 
 **R20. "Start with Windows" adds and removes a shortcut in the Startup
 folder, and nothing else.**
@@ -205,7 +228,9 @@ Measured from outside the process, on a release build running with
 `--dry-run`, headset connected and output followed: no processor time over
 60 s of rest; 14.6 MiB of working set just after start, at most 1.5 MiB
 once at rest; 2.3 MiB of private memory; 7 threads. Most of the working
-set at start is system libraries shared with other programs.
+set at start is system libraries shared with other programs. These figures
+predate the battery level (R25), which adds one thread blocked on a read
+and one report sent when the headset connects.
 `scripts/measure.ps1` repeats the measurement on a running copy and adds a
 phase with volume changes; that phase was last measured on the proof of
 concept (0.2 % of one core).

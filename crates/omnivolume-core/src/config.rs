@@ -15,8 +15,21 @@ const CURVE_GENTLE: &str = "gentle";
 const CURVE_STRONG: &str = "strong";
 const EXPERIMENTAL_DEVICES: &str = "experimental_devices";
 const CHECK_UPDATES: &str = "check_updates";
+const TRAY_ICON: &str = "tray_icon";
+const ICON_LOGO: &str = "logo";
+const ICON_BATTERY: &str = "battery";
 const OFF: &str = "off";
 const ON: &str = "on";
+
+/// What the icon in the notification area shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrayIcon {
+    /// The program's own icon.
+    #[default]
+    Logo,
+    /// The headset's battery level as a number, whenever it is known.
+    Battery,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
@@ -26,6 +39,7 @@ pub struct Config {
     pub experimental_devices: bool,
     /// Look for a newer release when the program starts.
     pub check_updates: bool,
+    pub tray_icon: TrayIcon,
 }
 
 impl Default for Config {
@@ -35,6 +49,7 @@ impl Default for Config {
             volume_curve: Curve::default(),
             experimental_devices: true,
             check_updates: true,
+            tray_icon: TrayIcon::default(),
         }
     }
 }
@@ -66,6 +81,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut curve_seen = false;
     let mut experimental_seen = false;
     let mut updates_seen = false;
+    let mut icon_seen = false;
     // Some editors put a byte order mark at the start of the file.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw_line) in text.lines().enumerate() {
@@ -165,6 +181,26 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                     }
                 };
             }
+            TRAY_ICON => {
+                if icon_seen {
+                    return Err(ConfigError::Duplicate {
+                        line,
+                        key: key.to_owned(),
+                    });
+                }
+                icon_seen = true;
+                config.tray_icon = match value {
+                    ICON_LOGO => TrayIcon::Logo,
+                    ICON_BATTERY => TrayIcon::Battery,
+                    _ => {
+                        return Err(ConfigError::InvalidValue {
+                            line,
+                            key: key.to_owned(),
+                            value: value.to_owned(),
+                        });
+                    }
+                };
+            }
             _ => {
                 return Err(ConfigError::UnknownKey {
                     line,
@@ -190,6 +226,10 @@ pub fn render(config: &Config) -> String {
     };
     let experimental = if config.experimental_devices { ON } else { OFF };
     let updates = if config.check_updates { ON } else { OFF };
+    let icon = match config.tray_icon {
+        TrayIcon::Logo => ICON_LOGO,
+        TrayIcon::Battery => ICON_BATTERY,
+    };
     format!(
         "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
          \n\
@@ -219,7 +259,13 @@ pub fn render(config: &Config) -> String {
          # Nothing is installed without a click in the menu.\n\
          #   \"{ON}\":  one small request at start.\n\
          #   \"{OFF}\": never, unless asked from the menu.\n\
-         {CHECK_UPDATES} = \"{updates}\"\n"
+         {CHECK_UPDATES} = \"{updates}\"\n\
+         \n\
+         # What the icon next to the clock shows.\n\
+         #   \"{ICON_LOGO}\":    the OmniVolume icon.\n\
+         #   \"{ICON_BATTERY}\": the headset's battery level, as a number, whenever it\n\
+         #              is known; the OmniVolume icon the rest of the time.\n\
+         {TRAY_ICON} = \"{icon}\"\n"
     )
 }
 
@@ -233,13 +279,16 @@ mod tests {
             for volume_curve in [Curve::Linear, Curve::Gentle, Curve::Strong] {
                 for experimental_devices in [false, true] {
                     for check_updates in [false, true] {
-                        let config = Config {
-                            slider_grid,
-                            volume_curve,
-                            experimental_devices,
-                            check_updates,
-                        };
-                        assert_eq!(parse(&render(&config)), Ok(config));
+                        for tray_icon in [TrayIcon::Logo, TrayIcon::Battery] {
+                            let config = Config {
+                                slider_grid,
+                                volume_curve,
+                                experimental_devices,
+                                check_updates,
+                                tray_icon,
+                            };
+                            assert_eq!(parse(&render(&config)), Ok(config));
+                        }
                     }
                 }
             }
@@ -253,6 +302,7 @@ mod tests {
         assert_eq!(Config::default().volume_curve, Curve::Linear);
         assert!(Config::default().experimental_devices);
         assert!(Config::default().check_updates);
+        assert_eq!(Config::default().tray_icon, TrayIcon::Logo);
         // A file written before a setting existed keeps working.
         assert_eq!(
             parse("slider_grid = \"headset\"\n"),
@@ -261,6 +311,7 @@ mod tests {
                 volume_curve: Curve::Linear,
                 experimental_devices: true,
                 check_updates: true,
+                tray_icon: TrayIcon::Logo,
             })
         );
     }
@@ -276,6 +327,7 @@ mod tests {
                 volume_curve: Curve::Linear,
                 experimental_devices: true,
                 check_updates: true,
+                tray_icon: TrayIcon::Logo,
             })
         );
     }
@@ -296,6 +348,14 @@ mod tests {
                 line: 1,
                 key: "volume_curve".to_owned(),
                 value: "loud".to_owned(),
+            })
+        );
+        assert_eq!(
+            parse("tray_icon = \"batery\"\n"),
+            Err(ConfigError::InvalidValue {
+                line: 1,
+                key: "tray_icon".to_owned(),
+                value: "batery".to_owned(),
             })
         );
         assert_eq!(

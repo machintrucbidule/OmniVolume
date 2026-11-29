@@ -2,10 +2,10 @@
 //! volume in step, in both directions.
 //!
 //! Thin wiring only. No window: the program lives in the notification area.
-//! Four threads, all blocked while nothing happens: the main thread serving
-//! the icon, the device reader, the Windows notification thread (owned by
-//! the system) and the sync loop, which waits on a channel fed by the last
-//! two.
+//! Five threads, all blocked while nothing happens: the main thread serving
+//! the icon, the two device readers (wheel and battery announcements; answers
+//! to the status query), the Windows notification thread (owned by the
+//! system) and the sync loop, which waits on a channel fed by the others.
 #![forbid(unsafe_code)]
 #![windows_subsystem = "windows"]
 #![allow(
@@ -22,12 +22,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use omnivolume_core::config::{self, Config};
+use omnivolume_core::config::{self, Config, TrayIcon};
 use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
-use omnivolume_core::devices::{self, Model, Support};
+use omnivolume_core::devices::{self, BatterySource, Model, Support};
 use omnivolume_core::logfile::RotatingLog;
 use omnivolume_core::mapping::{self, Curve, Grid};
-use omnivolume_core::protocol::{self, InputEvent, VolumeCommand};
+use omnivolume_core::protocol::{self, Battery, InputEvent, VolumeCommand};
 use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
 use omnivolume_core::update::Version;
@@ -59,6 +59,7 @@ const MENU_CURVE_GENTLE: u16 = 7;
 const MENU_CURVE_STRONG: u16 = 8;
 const MENU_INSTALL_UPDATE: u16 = 9;
 const MENU_CHECK_UPDATES: u16 = 10;
+const MENU_BATTERY_ICON: u16 = 11;
 /// Not a command: draws a line between groups.
 const MENU_SEPARATOR: u16 = 0;
 
@@ -129,6 +130,8 @@ enum Message {
     /// The new executable is in place at this path, or the reason it is not.
     UpdateInstalled(Result<PathBuf, String>),
     Wheel(u8),
+    /// Battery levels, announced by the device or given in answer.
+    Battery(Battery),
     Connected {
         model: &'static Model,
         command_path: String,
@@ -220,6 +223,9 @@ impl WindowsVolume for Slider {
 /// A known headset, found and opened for reading its wheel.
 struct Found {
     reader: Reader,
+    /// The command collection, opened for reading the answer to the status
+    /// query; only for a model that is asked for its battery level.
+    answers: Option<Reader>,
     model: &'static Model,
     command_path: String,
     /// Length the device declares for its output reports.
@@ -247,39 +253,75 @@ fn connect(experimental: bool) -> Result<Found, String> {
         let Ok(caps) = info.caps else { continue };
         match caps.usage_page {
             COMMAND_USAGE_PAGE => {
-                command_path = Some((interface.path, usize::from(caps.output_report_len)));
+                command_path = Some((
+                    interface.path,
+                    usize::from(caps.output_report_len),
+                    caps.input_report_len,
+                ));
             }
             EVENT_USAGE_PAGE => events = Some((interface.path, caps.input_report_len)),
             _ => {}
         }
     }
-    let (Some(model), Some((command_path, report_len)), Some((event_path, input_report_len))) =
-        (found, command_path, events)
+    let (
+        Some(model),
+        Some((command_path, report_len, answer_len)),
+        Some((event_path, input_report_len)),
+    ) = (found, command_path, events)
     else {
         return Err("device not found".to_owned());
     };
     let reader = Reader::open(&event_path, input_report_len).map_err(|err| err.to_string())?;
+    // Opened before the question is asked, so that the answer is not missed.
+    // Without it the level is still learnt from the device's announcements.
+    let answers = (model.battery == BatterySource::Query)
+        .then(|| Reader::open(&command_path, answer_len).ok())
+        .flatten();
     Ok(Found {
         reader,
+        answers,
         model,
         command_path,
         report_len,
     })
 }
 
-/// Forwards wheel movements until the device stops answering. Returns the
-/// reason, or `None` when the main loop is gone.
-fn forward_wheel(mut reader: Reader, tx: &Sender<Message>) -> Option<String> {
+/// Forwards wheel movements and battery announcements until the device
+/// stops answering. Returns the reason, or `None` when the main loop is gone.
+fn forward_events(mut reader: Reader, battery: bool, tx: &Sender<Message>) -> Option<String> {
     loop {
         match reader.read() {
             Ok(report) => {
-                if let Ok(InputEvent::Volume { raw }) = protocol::decode_input(report)
-                    && tx.send(Message::Wheel(raw)).is_err()
-                {
+                let message = match protocol::decode_input(report) {
+                    Ok(InputEvent::Volume { raw }) => Message::Wheel(raw),
+                    Ok(InputEvent::Battery(levels)) if battery => Message::Battery(levels),
+                    _ => continue,
+                };
+                if tx.send(message).is_err() {
                     return None;
                 }
             }
             Err(err) => return Some(err.to_string()),
+        }
+    }
+}
+
+/// Forwards the battery levels found in the answers to status queries,
+/// ours or the vendor software's, until the device stops answering. The
+/// vendor software asks many times a second while its window is open: only
+/// a level that differs from the previous one is passed on.
+fn forward_answers(mut reader: Reader, tx: &Sender<Message>) {
+    let mut last = None;
+    while let Ok(report) = reader.read() {
+        let levels = protocol::decode_status_reply(report);
+        if levels.is_none() || levels == last {
+            continue;
+        }
+        last = levels;
+        if let Some(levels) = levels
+            && tx.send(Message::Battery(levels)).is_err()
+        {
+            return;
         }
     }
 }
@@ -325,6 +367,7 @@ fn device_thread(tx: &Sender<Message>, clock: MonotonicClock, experimental: bool
         while woken.try_recv().is_ok() {}
         let Some(Found {
             reader,
+            answers,
             model,
             command_path,
             report_len,
@@ -343,7 +386,13 @@ fn device_thread(tx: &Sender<Message>, clock: MonotonicClock, experimental: bool
         if tx.send(connected).is_err() {
             return;
         }
-        let Some(reason) = forward_wheel(reader, tx) else {
+        if let Some(answers) = answers {
+            let tx = tx.clone();
+            // Ends by itself when the device goes away.
+            thread::spawn(move || forward_answers(answers, &tx));
+        }
+        let listen = model.battery != BatterySource::Unknown;
+        let Some(reason) = forward_events(reader, listen, tx) else {
             return;
         };
         if tx.send(Message::Lost(reason)).is_err() {
@@ -443,7 +492,12 @@ fn check_for_updates(tx: &Sender<Message>) {
     });
 }
 
-fn menu_items(grid: Grid, curve: Curve, update: Option<Version>) -> Vec<MenuItem> {
+fn menu_items(
+    grid: Grid,
+    curve: Curve,
+    tray_icon: TrayIcon,
+    update: Option<Version>,
+) -> Vec<MenuItem> {
     let item = |id, label: &str, checked| MenuItem {
         id,
         label: label.to_owned(),
@@ -483,6 +537,11 @@ fn menu_items(grid: Grid, curve: Curve, update: Option<Version>) -> Vec<MenuItem
             curve == Curve::Strong,
         ),
         item(MENU_SEPARATOR, "", false),
+        item(
+            MENU_BATTERY_ICON,
+            "Show battery level as icon",
+            tray_icon == TrayIcon::Battery,
+        ),
         item(
             MENU_START_WITH_WINDOWS,
             "Start with Windows",
@@ -576,12 +635,26 @@ fn attach(generation: u32, tx: &Sender<Message>) -> Output {
     }
 }
 
-fn status_text(device: &str, dry_run: bool, output: &str, problem: Option<&String>) -> String {
+/// The headset's charge in percent, when it is known and can be shown.
+fn level(battery: Option<Battery>) -> Option<u8> {
+    battery.and_then(|battery| battery.headset_percent())
+}
+
+fn status_text(
+    device: &str,
+    dry_run: bool,
+    output: &str,
+    problem: Option<&String>,
+    level: Option<u8>,
+) -> String {
     let mode = if dry_run { " (dry run)" } else { "" };
+    let level = level
+        .map(|level| format!("\nBattery: {level} %"))
+        .unwrap_or_default();
     let problem = problem
         .map(|problem| format!("\nSettings: {problem}"))
         .unwrap_or_default();
-    format!("{device}{mode}\nOutput: {output}{problem}")
+    format!("{device}{mode}{level}\nOutput: {output}{problem}")
 }
 
 fn run(
@@ -593,9 +666,12 @@ fn run(
     let (mut config, mut config_problem) = load_config(dry_run);
     let mut grid = config.slider_grid;
     let mut curve = config.volume_curve;
+    let mut tray_icon = config.tray_icon;
+    // The last levels the connected headset gave, if any.
+    let mut battery: Option<Battery> = None;
     // The newer release found, if any.
     let mut update: Option<Version> = None;
-    status.set_items(menu_items(grid, curve, update));
+    status.set_items(menu_items(grid, curve, tray_icon, update));
     let clock = MonotonicClock(Instant::now());
 
     let mut generation: u32 = 0;
@@ -620,10 +696,12 @@ fn run(
         dry_run,
         &output,
         config_problem.as_ref(),
+        level(battery),
     ));
     say!("output: {output}");
     say!("slider grid: {grid:?}");
     say!("volume curve: {curve:?}");
+    say!("tray icon: {tray_icon:?}");
     if let Some(problem) = &config_problem {
         say!("settings ignored, defaults used: {problem}");
     }
@@ -714,7 +792,7 @@ fn run(
                     Ok(None) => say!("no newer version"),
                     Err(err) => say!("update check failed: {err}"),
                 }
-                status.set_items(menu_items(grid, curve, update));
+                status.set_items(menu_items(grid, curve, tray_icon, update));
                 continue;
             }
             Message::Menu(MENU_INSTALL_UPDATE) => {
@@ -766,7 +844,7 @@ fn run(
                 } else {
                     say!("start with Windows: {}", if on { "on" } else { "off" });
                 }
-                status.set_items(menu_items(grid, curve, update));
+                status.set_items(menu_items(grid, curve, tray_icon, update));
                 continue;
             }
             Message::Menu(
@@ -780,17 +858,57 @@ fn run(
                 };
                 config.volume_curve = curve;
                 config_problem = if dry_run { None } else { save_config(&config) };
-                status.set_items(menu_items(grid, curve, update));
+                status.set_items(menu_items(grid, curve, tray_icon, update));
                 status.set(&status_text(
                     device,
                     dry_run,
                     &output,
                     config_problem.as_ref(),
+                    level(battery),
                 ));
                 (
                     format!("volume curve: {curve:?}"),
                     controller.set_curve(curve),
                 )
+            }
+            Message::Menu(MENU_BATTERY_ICON) => {
+                tray_icon = match tray_icon {
+                    TrayIcon::Logo => TrayIcon::Battery,
+                    TrayIcon::Battery => TrayIcon::Logo,
+                };
+                config.tray_icon = tray_icon;
+                config_problem = if dry_run { None } else { save_config(&config) };
+                status.set_items(menu_items(grid, curve, tray_icon, update));
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                    level(battery),
+                ));
+                status.set_number(level(battery).filter(|_| tray_icon == TrayIcon::Battery));
+                say!("tray icon: {tray_icon:?}");
+                continue;
+            }
+            Message::Battery(levels) => {
+                if battery == Some(levels) {
+                    continue;
+                }
+                battery = Some(levels);
+                status.set(&status_text(
+                    device,
+                    dry_run,
+                    &output,
+                    config_problem.as_ref(),
+                    level(battery),
+                ));
+                status.set_number(level(battery).filter(|_| tray_icon == TrayIcon::Battery));
+                let stamp = clock.0.elapsed().as_secs_f64();
+                println!(
+                    "[{stamp:9.3}] battery: headset {} %, base {} %, power state {:#04x}",
+                    levels.headset, levels.base, levels.power
+                );
+                continue;
             }
             Message::Menu(command) => {
                 grid = match command {
@@ -802,12 +920,13 @@ fn run(
                 config_problem = if dry_run { None } else { save_config(&config) };
                 controller.set_grid(grid);
                 controller.windows_mut().grid = grid;
-                status.set_items(menu_items(grid, curve, update));
+                status.set_items(menu_items(grid, curve, tray_icon, update));
                 status.set(&status_text(
                     device,
                     dry_run,
                     &output,
                     config_problem.as_ref(),
+                    level(battery),
                 ));
                 say!("slider grid: {grid:?}");
                 continue;
@@ -826,6 +945,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
+                    level(battery),
                 ));
                 (
                     format!("output: {output}"),
@@ -862,11 +982,22 @@ fn run(
                                 dry_run,
                                 &output,
                                 config_problem.as_ref(),
+                                level(battery),
                             ));
                             continue;
                         }
                     }
                 };
+                // The only thing ever sent besides the volume: a question
+                // the device answers without changing anything.
+                if model.battery == BatterySource::Query
+                    && let Some(writer) = &writer
+                    && let Err(err) = protocol::encode_status_query(report_len)
+                        .map_err(|err| err.to_string())
+                        .and_then(|report| writer.send(&report).map_err(|err| err.to_string()))
+                {
+                    say!("battery level not asked: {err}");
+                }
                 device = match model.support {
                     Support::Verified => "Headset connected",
                     Support::Experimental => "Headset connected (untested model)",
@@ -876,6 +1007,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
+                    level(battery),
                 ));
                 (
                     format!("device connected: {}", model.name),
@@ -889,11 +1021,14 @@ fn run(
             Message::Lost(reason) => {
                 notable = true;
                 device = "Headset not found";
+                battery = None;
+                status.set_number(None);
                 status.set(&status_text(
                     device,
                     dry_run,
                     &output,
                     config_problem.as_ref(),
+                    level(battery),
                 ));
                 (format!("device lost ({reason})"), controller.device_lost())
             }

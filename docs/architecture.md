@@ -43,6 +43,7 @@ never calls back by itself: when it needs to act later it exposes a
 | `output_watch` | Notification that the default output changed |
 | `keys` | Synthetic volume key press, to show the Windows volume indicator |
 | `tray` | Notification-area icon, its menu, and the message loop |
+| `badge` | Drawing a number as an icon: the battery level |
 | `startup` | Shortcut in the Startup folder |
 | `instance` | Single-instance guard |
 | `http` | HTTPS download through the client that ships with Windows |
@@ -56,8 +57,11 @@ Every `unsafe` block carries a `SAFETY` comment; a lint enforces it.
 ```
 main thread          tray icon and menu: blocked in GetMessage
 sync thread          owns the Controller: blocked on a channel
-device thread        blocked reading the headset's wheel reports, or, while
-                     the headset is away, waiting for a device to appear
+device thread        blocked reading the headset's wheel and battery reports,
+                     or, while the headset is away, waiting for a device
+                     to appear
+answers thread       blocked reading the answers to the status query; lives
+                     as long as the headset is connected
 Windows threads      volume and default-output notifications (owned by Windows)
 ```
 

@@ -5,6 +5,7 @@
 //! the thread that created it. Other threads talk to it through [`Status`].
 #![allow(unsafe_code)]
 
+use std::cell::Cell;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
@@ -21,14 +22,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LoadImageW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
     RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow,
     SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WNDCLASSW,
 };
+
+use crate::badge::{self, Icon};
 
 /// Sent by the shell to the hidden window when the icon is clicked.
 const WM_TRAY: u32 = WM_APP + 1;
 /// Sent by [`Status::set`] to refresh the tooltip.
 const WM_STATUS: u32 = WM_APP + 2;
+/// Sent by [`Status::set_number`] to redraw the icon.
+const WM_NUMBER: u32 = WM_APP + 3;
 const ICON_ID: u32 = 1;
+/// From this level down, the number is drawn in the warning colour.
+const LOW_PERCENT: u8 = 20;
+// Digit colours: (normal, low) on a dark taskbar, then on a light one. The
+// warning colours are the two oranges of the program icon.
+const ON_DARK: ([u8; 3], [u8; 3]) = ([0xFF, 0xFF, 0xFF], [0xFF, 0x8A, 0x3D]);
+const ON_LIGHT: ([u8; 3], [u8; 3]) = ([0x1B, 0x1B, 0x1B], [0xD8, 0x43, 0x0A]);
 const MENU_QUIT: usize = 1;
 /// Menu identifier of the caller's item 0; item `n` is `MENU_ITEMS + n`.
 const MENU_ITEMS: usize = 100;
@@ -71,6 +83,12 @@ struct State {
     /// Called on the window's thread with the id of the clicked item.
     on_command: Box<dyn Fn(u16)>,
     icon: HICON,
+    /// The number to show instead of the program icon, if any.
+    number: Arc<Mutex<Option<u8>>>,
+    /// The icon drawn for that number; it must outlive its use by the shell.
+    /// Never borrowed, only taken and put back: the window procedure can be
+    /// entered again while it is running.
+    drawn: Cell<Option<Icon>>,
     /// Broadcast by the shell when the taskbar is (re)created, for instance
     /// after Explorer restarts: icons must be added again.
     taskbar_created: u32,
@@ -93,7 +111,9 @@ impl State {
         data.uID = ICON_ID;
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = WM_TRAY;
-        data.hIcon = self.icon;
+        let drawn = self.drawn.take();
+        data.hIcon = drawn.as_ref().map_or(self.icon, Icon::handle);
+        self.drawn.set(drawn);
         let tip = format!("{}\n{}", self.app_name, self.status());
         // The last slot stays zero: the tooltip must be null-terminated.
         let room = data.szTip.len() - 1;
@@ -111,6 +131,32 @@ impl State {
         // SAFETY: `data` is a fully initialised NOTIFYICONDATAW with its
         // size set, alive for the duration of the call.
         unsafe { Shell_NotifyIconW(action, &raw const data) };
+    }
+
+    /// Draws the icon for the number to show, or goes back to the program
+    /// icon, and hands the result to the shell.
+    fn redraw(&self, hwnd: HWND) {
+        let number = self.number.lock().map(|number| *number).unwrap_or(None);
+        let icon = number.and_then(|number| {
+            let (normal, low) = if badge::taskbar_is_light() {
+                ON_LIGHT
+            } else {
+                ON_DARK
+            };
+            let colour = if number <= LOW_PERCENT { low } else { normal };
+            // SAFETY: no preconditions.
+            let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
+            badge::number_icon(
+                &number.to_string(),
+                u16::try_from(size).unwrap_or(16),
+                colour,
+                badge::DIGITS,
+            )
+        });
+        let previous = self.drawn.replace(icon);
+        self.notify(hwnd, NIM_MODIFY);
+        // Only now is the previous icon no longer shown.
+        drop(previous);
     }
 
     fn show_menu(&self, hwnd: HWND) {
@@ -212,6 +258,16 @@ extern "system" fn window_proc(
             state.notify(hwnd, NIM_MODIFY);
             0
         }
+        WM_NUMBER => {
+            state.redraw(hwnd);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            // The taskbar may have turned light or dark, or changed scale.
+            state.redraw(hwnd);
+            // SAFETY: forwards the arguments this procedure was called with.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_DESTROY => {
             state.notify(hwnd, NIM_DELETE);
             // SAFETY: no preconditions; ends this thread's message loop.
@@ -233,6 +289,7 @@ extern "system" fn window_proc(
 pub struct Status {
     text: Arc<Mutex<String>>,
     items: Arc<Mutex<Vec<MenuItem>>>,
+    number: Arc<Mutex<Option<u8>>>,
     /// The window handle as an integer, so that the value can cross threads.
     hwnd: isize,
 }
@@ -251,6 +308,20 @@ impl Status {
         if let Ok(mut current) = self.items.lock() {
             *current = items;
         }
+    }
+
+    /// Shows `number` in place of the program icon, or the program icon
+    /// again with `None`.
+    pub fn set_number(&self, number: Option<u8>) {
+        if let Ok(mut current) = self.number.lock() {
+            if *current == number {
+                return;
+            }
+            *current = number;
+        }
+        // SAFETY: posting to a window handle is allowed from any thread and
+        // fails cleanly when the window no longer exists.
+        unsafe { PostMessageW(self.hwnd as HWND, WM_NUMBER, 0, 0) };
     }
 
     pub fn set(&self, text: &str) {
@@ -345,12 +416,15 @@ impl Tray {
 
         let text = Arc::new(Mutex::new(status.to_owned()));
         let items = Arc::new(Mutex::new(Vec::new()));
+        let number = Arc::new(Mutex::new(None));
         let state = Box::into_raw(Box::new(State {
             app_name: app_name.to_owned(),
             status: Arc::clone(&text),
             items: Arc::clone(&items),
             on_command: Box::new(on_command),
             icon,
+            number: Arc::clone(&number),
+            drawn: Cell::new(None),
             taskbar_created,
         }));
         // SAFETY: `hwnd` is the live window created above; `state` points to
@@ -365,6 +439,7 @@ impl Tray {
             Status {
                 text,
                 items,
+                number,
                 hwnd: hwnd as isize,
             },
         ))

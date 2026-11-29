@@ -98,6 +98,7 @@ bytes after those shown were zero. Captured samples:
 | Headset wheel, one notch down | `07 25 1c` | verified |
 | Base wheel, one notch, then one notch back | `07 25 1b`, then `07 25 1c` | verified |
 | Headset microphone button, pressed twice | `07 bb 00`, then `07 bb 01` | verified |
+| None: the battery level changed | `07 b7 4d 63 08`, later `07 b7 45 64 08` | verified, see "Battery" |
 | Keyboard volume keys | no report on any interface | verified |
 | Volume slider of a Sonar endpoint moved in the vendor software | no report on any interface | verified |
 
@@ -178,7 +179,7 @@ Opcodes seen (all verified as sent; meaning unknown unless stated):
 | Opcode | Arguments seen | Reply | Notes |
 |---|---|---|---|
 | `10` | none | `01 10` + version strings | polled about every 3 s |
-| `b0` | none | `01 b0 01 00 01 00 4f 63 08 01 02 0a 00 00 08 08 02` | polled; one byte differed between sessions (`4f` / `52`), a battery level is plausible (assumed) |
+| `b0` | none | `01 b0 01 00 01 00 4f 63 08 01 02 0a 00 00 08 08 02` | polled; status query, the reply holds the battery levels (verified, see "Battery") |
 | `12` | none | `01 12` + ASCII digits | looks like a serial number (assumed); treat the reply as personal data |
 | `80` | none | `01 80 03 06 01 00 00 01 01 04 01` | |
 | `20` | none | none seen | sent repeatedly at start-up |
@@ -230,7 +231,8 @@ follows compares them with what was observed on the Omni.
 | `49`, `8d` | ChatMix enable, Sonar icon | sent with `00`/`01` at start and stop (verified) |
 | `bf` | light brightness, 1..10 | matches the mapping above (assumed) |
 | `c1` | inactivity delay, 0..6 | matches the mapping above (assumed) |
-| `12`, `b0` | serial number, battery | replies consistent with both (assumed) |
+| `12` | serial number | reply consistent with it (assumed) |
+| `b0` | battery, as a level from 0 to 8 | battery in percent (verified, see "Battery") |
 | Sidetone | `39` | `38` was seen instead (differs) |
 | State dump | `06 20`, 64-byte reply with volume at byte 3 | `01 20` is sent by the vendor software, no reply was seen (differs or unknown) |
 
@@ -278,7 +280,42 @@ The two sources disagree on the position of the value byte for opcode `25`.
 - Both writes were made with the vendor software running, without any
   visible conflict (verified).
 - `01 21 00 XX` has not been tried on the Omni and is not needed.
-- Only these two reports have ever been sent to the device by this project.
+- Before the program existed, only these two reports had been sent to the
+  device by this project. The program sends `01 25 XX`, and the status
+  query described under "Battery". Nothing else.
+
+## Battery
+
+- The device answers the status query `01 b0` (zero-padded to 64 bytes,
+  sent like the volume command) with one input report on the `0xFFC0`
+  collection (verified: sent once by this project, answered within a few
+  milliseconds; the vendor software sends the same query over and over
+  while its window is open, with no visible effect on the device).
+- Byte 6 of the answer, report id at 0, is the charge of the battery in the
+  headset, in percent (verified: the answer read
+  `01 b0 01 00 01 00 46 64 07 01 02 0a 00 00 08 08 02` while the owner read
+  70 % on the device, and `0x46` is 70).
+- Byte 7 is the charge of the second battery, the one in the base station's
+  charging slot, in percent (assumed: from Linux-Arctis-Manager; `0x63` and
+  `0x64` were seen, which fits a battery kept charged).
+- Byte 15 is a power state: `01` headset not reachable, `02` charging,
+  `04` plugged in and not charging, `08` running on battery (assumed: from
+  Linux-Arctis-Manager; only `08` was seen here, with the headset in use).
+  The other bytes are settings, by the same source, and are not used.
+- The device announces a change by itself, with nothing asked, as
+  `07 b7 HH BB PP` on the `0xFF00` collection: `HH` the headset's charge,
+  `BB` the base's, `PP` the power state (verified for `HH`: three and a
+  half minutes after the answer above, `07 b7 45 64 08` arrived during
+  passive monitoring, `0x45` being 69; the two other bytes are assumed to
+  be the same fields as in the answer, whose values they matched).
+- Over 150 seconds of passive monitoring with a steady level, no such
+  report arrived (verified): the level is only announced when it changes.
+  This is why the program asks once when the headset connects.
+- What is reported while the headset is switched off or charging is
+  unknown. To find out: passive monitoring while doing so.
+- The Nova Pro Wireless is said to report a level from 0 to 8 at the same
+  place (assumed, from third-party projects), so nothing above is applied
+  to that family.
 
 ## Other models
 
@@ -322,6 +359,11 @@ moves the Windows slider, and a volume command is sent to them:
 Either report is padded with zeros to the output report length the device
 declares, and sent as a HID `SET_REPORT`, like for the Omni. Whether these
 devices accept that length, that transport and that value range is unknown.
+
+For the battery, the Nova Elite is only listened to (`07 b7`), on the
+assumption that it shares the Omni's layout as Linux-Arctis-Manager
+describes; it is not sent the status query. The other models are neither
+asked nor listened to.
 
 Sources: `github.com/Sapd/HeadsetControl`, `github.com/hughes/GGWP`,
 `github.com/Dymstro/nova-chatmix-linux`,

@@ -1,3 +1,8 @@
 // Resource 1 is the program icon: shown by Explorer for the executable and
 // loaded at run time for the notification area (see ICON_RESOURCE in main.rs).
 1 ICON "../../assets/icon/OmniVolume.ico"
+
+// Resource 1 of type 24 is the application manifest. It only says that the
+// program handles display scaling itself, so that Windows gives it the real
+// size of notification-area icons instead of enlarging small ones.
+1 24 "OmniVolume.manifest"

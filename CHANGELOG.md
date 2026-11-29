@@ -7,6 +7,18 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- The headset's battery level, in the tooltip and in the menu. It is asked
+  once when the headset connects, then follows what the device announces.
+- "Show battery level as icon": the icon in the notification area becomes
+  the battery level, as a number.
+
+### Changed
+
+- The program now tells Windows that it handles display scaling itself:
+  its icon and its menu are no longer enlarged from a smaller picture.
+
 ## [0.1.1]
 
 ### Changed

@@ -5,6 +5,33 @@
 pub const REPORT_ID: u8 = 0x07;
 
 const OPCODE_VOLUME: u8 = 0x25;
+const OPCODE_BATTERY: u8 = 0xb7;
+const OPCODE_STATUS: u8 = 0xb0;
+
+/// The power state byte when the headset itself cannot be reached (switched
+/// off or out of range), according to another project; not observed here.
+const POWER_HEADSET_AWAY: u8 = 0x01;
+
+/// Battery levels as the base station reports them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Battery {
+    /// Charge of the battery in the headset, in percent as sent.
+    pub headset: u8,
+    /// Charge of the battery in the base station's slot, in percent as sent.
+    pub base: u8,
+    /// Power state as sent. `0x08` was seen with the headset in use.
+    pub power: u8,
+}
+
+impl Battery {
+    /// The headset's charge in percent, when there is one to show: `None`
+    /// while the headset cannot be reached, and for a value that is not a
+    /// percentage.
+    #[must_use]
+    pub fn headset_percent(&self) -> Option<u8> {
+        (self.power != POWER_HEADSET_AWAY && self.headset <= 100).then_some(self.headset)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEvent {
@@ -12,7 +39,9 @@ pub enum InputEvent {
     /// absolute value: `0x00` is the loudest and `0x38` the quietest observed.
     /// Fast wheel movements skip values. The unit is not established.
     Volume { raw: u8 },
-    /// A report that is not about volume.
+    /// The device announced its battery levels, which it does by itself.
+    Battery(Battery),
+    /// A report about something else.
     Other { opcode: u8 },
 }
 
@@ -37,13 +66,53 @@ pub fn decode_input(report: &[u8]) -> Result<InputEvent, DecodeError> {
     if id != REPORT_ID {
         return Err(DecodeError::UnexpectedReportId(id));
     }
-    if opcode != OPCODE_VOLUME {
-        return Ok(InputEvent::Other { opcode });
+    match (opcode, report.get(2..)) {
+        (OPCODE_VOLUME, Some([raw, ..])) => Ok(InputEvent::Volume { raw: *raw }),
+        (OPCODE_BATTERY, Some([headset, base, power, ..])) => Ok(InputEvent::Battery(Battery {
+            headset: *headset,
+            base: *base,
+            power: *power,
+        })),
+        (OPCODE_VOLUME | OPCODE_BATTERY, _) => Err(DecodeError::TooShort(report.len())),
+        _ => Ok(InputEvent::Other { opcode }),
     }
-    match report.get(2) {
-        Some(&raw) => Ok(InputEvent::Volume { raw }),
-        None => Err(DecodeError::TooShort(report.len())),
+}
+
+/// Builds the output report that asks the device for its state, padded
+/// with zeros to `report_len`. The device answers on the command collection
+/// (see [`decode_status_reply`]) and changes nothing. Confirmed on the
+/// Arctis Nova Pro Omni; the vendor software sends the same report.
+///
+/// # Errors
+/// Refuses a report length too short for the command.
+pub fn encode_status_query(report_len: usize) -> Result<Vec<u8>, EncodeError> {
+    let bytes = [COMMAND_REPORT_ID, OPCODE_STATUS];
+    if report_len < bytes.len() {
+        return Err(EncodeError::ReportTooShort(report_len));
     }
+    let mut report = vec![0u8; report_len];
+    report[..bytes.len()].copy_from_slice(&bytes);
+    Ok(report)
+}
+
+/// Offsets in the answer to the status query, report id at 0.
+const STATUS_HEADSET: usize = 6;
+const STATUS_BASE: usize = 7;
+const STATUS_POWER: usize = 15;
+
+/// Reads the battery levels out of an input report of the command
+/// collection, report id first. `None` for anything that is not a complete
+/// answer to the status query.
+#[must_use]
+pub fn decode_status_reply(report: &[u8]) -> Option<Battery> {
+    if report.get(..2) != Some(&[COMMAND_REPORT_ID, OPCODE_STATUS]) {
+        return None;
+    }
+    Some(Battery {
+        headset: *report.get(STATUS_HEADSET)?,
+        base: *report.get(STATUS_BASE)?,
+        power: *report.get(STATUS_POWER)?,
+    })
 }
 
 /// Report id of the `0xFFC0` vendor collection, which receives commands.
@@ -92,7 +161,7 @@ pub enum VolumeCommand {
 pub enum EncodeError {
     #[error(transparent)]
     OutOfRange(#[from] VolumeOutOfRange),
-    #[error("an output report of {0} byte(s) cannot hold the volume command")]
+    #[error("an output report of {0} byte(s) cannot hold the command")]
     ReportTooShort(usize),
 }
 
@@ -219,8 +288,69 @@ mod tests {
                 Ok(InputEvent::Volume { raw: 0x1c }),
                 Ok(InputEvent::Other { opcode: 0xbb }),
                 Ok(InputEvent::Other { opcode: 0xbb }),
+                Ok(InputEvent::Battery(Battery {
+                    headset: 77,
+                    base: 99,
+                    power: 0x08,
+                })),
             ]
         );
+    }
+
+    /// The answer received from the device while its owner read 70 % on it.
+    const STATUS_REPLY: [u8; 17] = [
+        0x01, 0xb0, 0x01, 0x00, 0x01, 0x00, 0x46, 0x64, 0x07, 0x01, 0x02, 0x0a, 0x00, 0x00, 0x08,
+        0x08, 0x02,
+    ];
+
+    #[test]
+    fn the_status_reply_gives_the_level_its_owner_read_on_the_device() {
+        let mut report = [0u8; 64];
+        report[..STATUS_REPLY.len()].copy_from_slice(&STATUS_REPLY);
+        let battery = decode_status_reply(&report).expect("a status reply");
+        assert_eq!(
+            battery,
+            Battery {
+                headset: 70,
+                base: 100,
+                power: 0x08
+            }
+        );
+        assert_eq!(battery.headset_percent(), Some(70));
+    }
+
+    #[test]
+    fn other_reports_of_the_command_collection_are_not_battery_levels() {
+        // The version strings the vendor software asks for, a truncated
+        // status reply, and a report of the event collection.
+        assert_eq!(decode_status_reply(&[0x01, 0x10, 0x31, 0x2e, 0x33]), None);
+        assert_eq!(decode_status_reply(&STATUS_REPLY[..15]), None);
+        let mut event = STATUS_REPLY;
+        event[0] = 0x07;
+        assert_eq!(decode_status_reply(&event), None);
+        assert_eq!(decode_status_reply(&[]), None);
+    }
+
+    #[test]
+    fn no_level_is_shown_for_a_headset_that_is_away_or_a_value_out_of_range() {
+        let battery = |headset, power| Battery {
+            headset,
+            base: 100,
+            power,
+        };
+        assert_eq!(battery(0, 0x08).headset_percent(), Some(0));
+        assert_eq!(battery(100, 0x02).headset_percent(), Some(100));
+        assert_eq!(battery(70, 0x01).headset_percent(), None);
+        assert_eq!(battery(101, 0x08).headset_percent(), None);
+    }
+
+    #[test]
+    fn the_status_query_is_the_one_the_device_answered() {
+        let report = encode_status_query(64).unwrap();
+        assert_eq!(report[..2], [0x01, 0xb0]);
+        assert!(report[2..].iter().all(|&b| b == 0));
+        assert_eq!(report.len(), 64);
+        assert_eq!(encode_status_query(1), Err(EncodeError::ReportTooShort(1)));
     }
 
     #[test]
@@ -236,5 +366,9 @@ mod tests {
         assert_eq!(decode_input(&[]), Err(DecodeError::TooShort(0)));
         assert_eq!(decode_input(&[0x07]), Err(DecodeError::TooShort(1)));
         assert_eq!(decode_input(&[0x07, 0x25]), Err(DecodeError::TooShort(2)));
+        assert_eq!(
+            decode_input(&[0x07, 0xb7, 0x46, 0x64]),
+            Err(DecodeError::TooShort(4))
+        );
     }
 }

@@ -21,6 +21,10 @@ const APPROVED: &[(&str, &[u8])] = &[
     ("volume-25-30-30", &[0x01, 0x25, 0x30, 0x30]),
     // Tells which byte carries the value: two different quiet values.
     ("volume-25-28-2c", &[0x01, 0x25, 0x28, 0x2c]),
+    // Status query, exactly as the vendor software sends it over and over.
+    // The device answers on the same collection with its state, battery
+    // levels included, and changes nothing.
+    ("status-b0", &[0x01, 0xb0]),
 ];
 
 #[derive(Debug, thiserror::Error)]

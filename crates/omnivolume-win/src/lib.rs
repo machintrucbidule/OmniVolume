@@ -4,6 +4,7 @@
 
 pub mod audio;
 pub mod audio_watch;
+pub mod badge;
 pub mod console;
 pub mod hid;
 pub mod hid_out;
