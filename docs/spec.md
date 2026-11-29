@@ -138,7 +138,8 @@ Tests: `protocol::the_status_query_is_the_one_the_device_answered`,
 `protocol::no_level_is_shown_for_a_headset_that_is_away_or_a_value_out_of_range`,
 `protocol::captured_reports_decode_to_the_observed_events`,
 `devices::only_the_checked_headset_is_asked_for_its_battery`.
-By hand: the level shown against the one the headset gives.
+By hand, on 2026-11-29: the level shown at start against the one the
+headset gives.
 
 **R16. A lost headset is looked for again for about ten seconds, with a
 growing delay, then waited for: the search resumes when Windows reports
@@ -179,8 +180,10 @@ instead of the program icon, whenever that level is known.** The digits are
 as large as the icon allows, light on a dark taskbar and dark on a light
 one, and orange from 20 % down. The level is also a line of the tooltip
 and of the menu, whatever the icon shows.
-By hand only: the menu line, the number at the display scale in use, the
-return to the program icon when the headset is away. A preview of the
+By hand, on 2026-11-29: the menu line, the number at the display scale in
+use, the setting kept across a restart and undone from the menu. Not
+verified: the orange of a low level, and what the device reports while the
+headset is switched off. A preview of the
 number at 16, 20, 24 and 32 pixels on both taskbar colours is drawn by
 `probe badge FILE.bmp`.
 
