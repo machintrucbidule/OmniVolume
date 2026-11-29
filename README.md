@@ -1,24 +1,48 @@
+<p align="center">
+  <img src="assets/icon/OmniVolume.svg" alt="OmniVolume icon: an orange faceted octagon with a ring cut out of it and a pierced centre, one stem pointing up, one to the left, and a small stud between them" width="112">
+</p>
+
 # OmniVolume
 
-One volume for the SteelSeries Arctis Nova Pro Omni on Windows.
+[![Latest release](https://img.shields.io/github/v/release/machintrucbidule/OmniVolume?label=release)](https://github.com/machintrucbidule/OmniVolume/releases/latest)
+[![Tests](https://img.shields.io/github/actions/workflow/status/machintrucbidule/OmniVolume/ci.yml?branch=main&label=tests)](https://github.com/machintrucbidule/OmniVolume/actions/workflows/ci.yml)
+[![MIT or Apache-2.0 licence](https://img.shields.io/badge/licence-MIT%20or%20Apache--2.0-blue)](#licence)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows11&logoColor=white)](#requirements)
+[![Made with Rust](https://img.shields.io/badge/made%20with-Rust-B7410E?logo=rust&logoColor=white)](#building-from-source)
+[![About 1.5 MB of memory](https://img.shields.io/badge/memory-~1.5%20MB-2EA44F)](#memory)
 
-Out of the box the headset has two volumes that ignore each other: the
-Windows volume (keyboard keys, taskbar slider) and the hardware volume set by
-the wheels on the headset and on the base station. OmniVolume ties them
-together, in both directions:
+**One volume for the SteelSeries Arctis Nova Pro Omni.** Out of the box the headset
+has two volumes that ignore each other: the Windows volume (keyboard keys, taskbar
+slider) and the hardware volume of the wheels on the headset and on the base station.
+OmniVolume ties them together, in both directions, from a tray icon that takes about a
+megabyte and a half of memory.
 
-- press a volume key or drag the Windows slider, and the headset's own
-  volume follows;
-- turn a wheel, and the Windows slider follows, with the usual on-screen
-  volume indicator.
-
-It lives in the notification area, has no window, and does nothing at all
-while nothing changes.
-
-OmniVolume is an independent project. It is **not affiliated with, endorsed
-by, or supported by SteelSeries**. "SteelSeries" and "Arctis" are trademarks
-of their owner. The protocol used was worked out by observation; see
+OmniVolume is an independent project. It is **not affiliated with, endorsed by, or
+supported by SteelSeries**. "SteelSeries" and "Arctis" are trademarks of their owner.
+The protocol used was worked out by observation; see
 [docs/protocol.md](docs/protocol.md).
+
+## Features
+
+- **Keys and slider move the headset.** Press a volume key or drag the Windows slider,
+  and the headset's own volume follows.
+- **Wheels move Windows.** Turn the wheel of the headset or of the base station, and
+  the Windows slider follows, with the usual on-screen volume indicator.
+- **No feedback loop.** A change made by OmniVolume is never mistaken for one of yours,
+  and the two sides never chase each other.
+- **Your slider, your way.** The Windows slider stays on the even percentages of the
+  volume keys, or follows the headset's 57 levels exactly (your choice).
+- **Volume curve.** Linear, or two curves that keep the headset louder in the lower
+  part of the slider, where the sound is otherwise faint.
+- **Follows the output.** OmniVolume only acts while the default Windows output is one
+  of the headset's. Switch to your speakers and it waits; when it comes back, the
+  quieter of the two sides wins, so the sound never gets louder by itself.
+- **From the tray icon.** No window: everything is in the menu of the orange icon next
+  to the clock, including starting with Windows.
+- **Updates in one click.** A newer version is offered in the menu, downloaded and
+  checked only when you ask for it.
+- **Light.** About 1.5 MB of memory once at rest ([details](#memory)), and no processor
+  time at all while nothing changes (it only reacts to events).
 
 ## Supported hardware
 
@@ -27,67 +51,69 @@ of their owner. The protocol used was worked out by observation; see
 | Arctis Nova Pro Omni (USB id `1038:2290`) | Checked on real hardware, both directions |
 | Arctis Nova Elite, Arctis Nova Pro Wireless, Arctis Nova Pro with GameDAC Gen 2 | Never tried on real hardware. Used by default. See below |
 
-The other models are known from public projects only. OmniVolume uses them
-like the Omni: it reads their wheel, which those projects describe as the
-same report, and sends them a volume command that nobody has confirmed with
-this program:
+The other models are known from public projects only. OmniVolume uses them like the
+Omni: it reads their wheel, which those projects describe as the same report, and sends
+them a volume command that nobody has confirmed with this program:
 
-- Nova Elite: the Omni's own command, on the assumption that both speak the
-  same protocol;
-- Nova Pro Wireless and Nova Pro with GameDAC Gen 2: the command published
-  for the Nova Pro Wireless by another project.
+- Nova Elite: the Omni's own command, on the assumption that both speak the same
+  protocol;
+- Nova Pro Wireless and Nova Pro with GameDAC Gen 2: the command published for the
+  Nova Pro Wireless by another project.
 
-The menu then says "untested model". If it does not work on yours, or does
-something unexpected, please
-[open an issue](https://github.com/machintrucbidule/OmniVolume/issues): that
-is how these models get fixed. To keep OmniVolume away from them entirely,
-set `experimental_devices = "off"` in the settings file. See also
-[CONTRIBUTING.md](CONTRIBUTING.md).
+The menu then says "untested model". If it does not work on yours, or does something
+unexpected, please [open an issue](https://github.com/machintrucbidule/OmniVolume/issues):
+that is how these models get fixed. To keep OmniVolume away from them entirely, set
+`experimental_devices = "off"` in the settings file. See also
+[Contributing](#contributing).
 
 ## Requirements
 
-- Windows 10 or 11, 64-bit.
-- SteelSeries GG with Sonar running, and a Sonar output (for instance
-  "SteelSeries Sonar - Gaming") as the default Windows output. Without Sonar,
-  the headset's own Windows output has a fixed volume that Windows cannot
-  change, so there is nothing to synchronise with.
+- Windows 10 or 11 (64-bit). No administrator rights are needed.
+- SteelSeries GG with Sonar running, and a Sonar output (for instance "SteelSeries
+  Sonar - Gaming") as the default Windows output. Without Sonar, the headset's own
+  Windows output has a fixed volume that Windows cannot change, so there is nothing to
+  synchronise with.
 
 ## Installation
 
-Download `OmniVolume.exe` from the
-[releases page](https://github.com/machintrucbidule/OmniVolume/releases), put
-it wherever you like and run it. There is no installer and no administrator
-right is needed. To build it yourself:
+Download **`OmniVolume.exe`** from the [latest release](../../releases/latest), put it
+wherever you like and run it. It is a single file that never installs anything. Only
+one copy runs at a time; a second one exits at once.
 
-```
-cargo build --release -p omnivolume
-```
+### The Windows warning on first run
 
-The executable is `target\release\OmniVolume.exe`. Only one copy runs at a
-time; a second one exits at once.
+The file is not digitally signed (a code-signing certificate costs money every year),
+so Windows does not know its publisher. When you open it the first time, Windows may
+show:
+
+> **Windows protected your PC**
+> Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running
+> this app might put your PC at risk.
+> App: OmniVolume.exe — Publisher: Unknown publisher
+
+Click **More info**, then **Run anyway**. Some browsers may also say, while
+downloading, that the file "isn't commonly downloaded": open the download list and
+choose **Keep**. Each release publishes the SHA-256 digest of the file
+(`OmniVolume.exe.sha256`), and the program is built from this repository by the
+[release workflow](.github/workflows/release.yml), so you can check what you run.
 
 ## Using it
 
-Everything is in the menu of the orange icon in the notification area:
+Click the orange OmniVolume icon next to the clock (either button). If you do not see it, it may
+be behind the **^** arrow of the taskbar. The menu holds everything:
 
 - the version, whether the headset is connected, and the output followed;
-- **Slider on even percentages** or **Slider on headset levels**: where the
-  Windows slider is placed. On even percentages (the default) it stays on
-  the 2 % steps of the volume keys, and about one wheel notch in nine does
-  not move it. On headset levels it follows the headset's 57 levels exactly:
-  every notch moves it, every key press is one level, and the percentages
-  shown are uneven;
-- **Volume curve**: linear, or two curves that keep the headset louder in
-  the lower part of the slider, where the sound is otherwise faint;
+- **Slider on even percentages** or **Slider on headset levels**: where the Windows
+  slider is placed. On even percentages (the default) it stays on the 2 % steps of the
+  volume keys, and about one wheel notch in nine does not move it. On headset levels it
+  follows the headset's 57 levels exactly: every notch moves it, every key press is one
+  level, and the percentages shown are uneven;
+- **Volume curve**: linear, louder at low levels, or much louder at low levels;
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;
-- **Check for updates**, which becomes **Update to x.y.z** when a newer
-  version is published. One click downloads it, checks it and restarts;
-- **Open settings file** and **Open log file**.
-
-OmniVolume only acts while the default Windows output is one of the
-headset's. Switch to your speakers and it waits, saying so in the menu. When
-it starts following an output again, the quieter of the two sides wins, so
-the sound never gets louder by itself.
+- **Check for updates**, which becomes **Update to x.y.z** when a newer version is
+  published;
+- **Open settings file** and **Open log file**;
+- **Quit**.
 
 Files it writes:
 
@@ -97,47 +123,108 @@ Files it writes:
 | `%LOCALAPPDATA%\OmniVolume\OmniVolume.log` | State changes and errors, 512 KiB at most |
 | `OmniVolume.lnk` in the Startup folder | Only if "Start with Windows" is on |
 
-## Updates and network use
+Command line: `--console` prints what is done to the terminal the program was started
+from; `--dry-run` observes and prints without changing anything.
 
-When it starts, OmniVolume makes one small HTTPS request to GitHub to read
-the version number of the latest release. That is its only network use. If
-a newer version exists, a menu line offers it; nothing is downloaded or
-installed until you click. The download is checked against the SHA-256
-published with the release, which catches a damaged file, not a release
-that would itself have been tampered with. Set `check_updates = "off"` in
-the settings file to make no request at start; the menu line still works.
+## Memory
 
-Command line: `--console` prints what is done to the terminal the program
-was started from; `--dry-run` observes and prints without changing anything.
+Measured from outside the process on a test PC with the release program, headset
+connected and output followed (the figures vary a little from one PC to another):
+
+| Situation | Memory |
+|---|---|
+| Just started | about 14.6 MB, most of it system libraries shared with other programs |
+| At rest (five seconds after the last thing that happened) | about 1.5 MB |
+
+Over 60 seconds of rest it uses no processor time: every thread is blocked on an event.
+`scripts/measure.ps1` repeats the measurement on a running copy.
+
+## Updates
+
+When it starts (and when you click **Check for updates** in the menu), OmniVolume asks
+GitHub whether a newer version is published here. When there is one, the menu line
+becomes **Update to x.y.z**: one click downloads it, checks its SHA-256 digest against
+the one published with the release, replaces the file and restarts. Nothing is
+downloaded or installed without your click.
+
+- The check at start can be turned off: set `check_updates = "off"` in the settings
+  file. The menu line still works.
+- The digest catches a damaged file, not a release that would itself have been
+  tampered with.
+- The request is the same for everyone and carries nothing about you or your PC.
+
+## Uninstalling
+
+Untick **Start with Windows** if it is on, pick **Quit** in the menu, then delete
+`OmniVolume.exe`. To leave nothing behind, also delete the folders
+`%APPDATA%\OmniVolume` and `%LOCALAPPDATA%\OmniVolume`. The headset keeps the volume it
+had; nothing else was changed on your PC.
+
+## Privacy
+
+OmniVolume sends nothing about you. The only network traffic is the update check
+described above. The log file (**Open log file** in the menu) holds technical events
+only.
 
 ## Known limits
 
-- The hardware volume cannot be read while nothing moves. When the headset
-  connects, the Windows slider is applied to it.
-- Windows mute is left to Windows. Turning a wheel lifts it, like a volume
-  key does.
+- The hardware volume cannot be read while nothing moves. When the headset connects,
+  the Windows slider is applied to it.
+- Windows mute is left to Windows. Turning a wheel lifts it, like a volume key does.
 - ChatMix is not handled; SteelSeries GG keeps doing it.
-- Outputs are recognised by name ("SteelSeries", "Sonar" or "Arctis"). A
-  Sonar output routed to something other than the headset is still followed.
-- While the headset is unplugged, OmniVolume sleeps until Windows reports
-  that a device appeared, then looks for the headset for about ten seconds.
-- Windows may show a SmartScreen warning: the executable is not signed.
+- Outputs are recognised by name ("SteelSeries", "Sonar" or "Arctis"). A Sonar output
+  routed to something other than the headset is still followed.
+- While the headset is unplugged, OmniVolume sleeps until Windows reports that a device
+  appeared, then looks for the headset for about ten seconds.
 
-## Documentation
+## Building from source
 
-- [docs/spec.md](docs/spec.md): what the program must do, and how each
-  point is checked.
-- [docs/architecture.md](docs/architecture.md): how the code is organised.
-- [docs/protocol.md](docs/protocol.md): what is known of the device's
-  protocol, each item marked verified, assumed or unknown.
-- [CHANGELOG.md](CHANGELOG.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Requirements: Windows, a stable [Rust](https://rustup.rs) toolchain with the MSVC build
+tools.
 
-## Credits and license
+```
+cargo build --release -p omnivolume
+```
 
-Developed with the help of Claude, Anthropic's AI model.
+The program is `target\release\OmniVolume.exe`. The checks a change must pass
+(formatting, lints with warnings as errors, the tests, a privacy check) run as git
+hooks; [CONTRIBUTING.md](CONTRIBUTING.md) says how to turn them on.
+
+Releases: pushing a version tag (`v0.2.0`) makes the release workflow run the tests,
+build `OmniVolume.exe` and publish it with its SHA-256 digest.
+
+| Path | Content |
+|---|---|
+| `crates/omnivolume-core` | Pure logic: protocol, volume mapping and curves, loop prevention, reconnection, settings, log file, updates |
+| `crates/omnivolume-win` | Windows plumbing: HID, Core Audio, tray icon, startup shortcut, HTTPS |
+| `crates/omnivolume` | The program: wiring, menu, updater |
+| `crates/probe` | The read-only diagnostic tool used to work out the protocol |
+| `scripts/` | Git hooks, privacy and history checks, measurement, icon rendering |
+| `docs/` | [Specification](docs/spec.md), [architecture](docs/architecture.md), [protocol](docs/protocol.md) |
+
+See also the [changelog](CHANGELOG.md).
+
+## Contributing
+
+OmniVolume was only ever tried on one headset, the Arctis Nova Pro Omni. If you own one
+of the models marked as untested, telling us whether it works, with the output of the
+`probe` tool, is the most helpful contribution there is.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how, along with the hardware safety rules:
+nothing is ever sent to a headset unless its effect is established.
+
+## Licence
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. Unless you explicitly state
-otherwise, any contribution intentionally submitted for inclusion in this
-project by you, as defined in the Apache-2.0 license, shall be dual licensed
-as above, without any additional terms or conditions.
+[MIT license](LICENSE-MIT) at your option. Unless you explicitly state otherwise, any
+contribution intentionally submitted for inclusion in this project by you, as defined
+in the Apache-2.0 license, shall be dual licensed as above, without any additional
+terms or conditions.
+
+## How this project is made
+
+OmniVolume is developed by Claude, Anthropic's AI: it wrote the code, the tests and the
+documentation, under the direction of the project's author. Quality does not rest on
+trust: every change must pass the automated tests and checks (formatting, lints, a
+privacy check), every statement about the headset's protocol is marked verified,
+assumed or unknown, and the synchronisation was tried by hand on a real headset, in
+both directions.
