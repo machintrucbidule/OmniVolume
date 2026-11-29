@@ -7,6 +7,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+## [0.2.1]
+
 ### Changed
 
 - "Show battery level as icon" becomes a "Tray icon" submenu with five

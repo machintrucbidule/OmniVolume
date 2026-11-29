@@ -186,11 +186,9 @@ and the digits are white. The level is also a line of the tooltip and of the men
 shows.
 Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning`,
 `config::what_is_written_is_read_back_the_same`.
-By hand, on 2026-11-29: the submenu; the large number, the small number
-and the gauge at the display scale in use; the setting kept across a
-restart and undone from the menu. Not verified: the gauge with the number
-in the taskbar (redrawn after a first try, chosen on a preview), the
-colours of a low level, and what the device reports while the headset is switched
+By hand, on 2026-11-29: the submenu; the four styles at the display scale
+in use; the setting kept across a restart and undone from the menu. Not
+verified: the colours of a low level, and what the device reports while the headset is switched
 off. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
 and both taskbar colours, is drawn by `probe badge FILE.bmp`.
 
