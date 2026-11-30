@@ -22,6 +22,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use omnivolume_core::battery_alert::LowBatteryAlert;
 use omnivolume_core::config::{self, Config, TrayIcon};
 use omnivolume_core::controller::{Controller, Hardware, Outcome, WindowsVolume};
 use omnivolume_core::devices::{self, BatterySource, Model, Support};
@@ -725,6 +726,7 @@ fn run(
     let mut tray_icon = config.tray_icon;
     // The last levels the connected headset gave, if any.
     let mut battery: Option<Battery> = None;
+    let mut low_battery = LowBatteryAlert::new(config.low_battery_alert);
     // The newer release found, if any.
     let mut update: Option<Version> = None;
     status.set_items(menu_items(grid, curve, tray_icon, update));
@@ -951,6 +953,13 @@ fn run(
                     continue;
                 }
                 battery = Some(levels);
+                if let Some(level) = low_battery.update(levels) {
+                    status.notify(
+                        "Headset battery low",
+                        &format!("The headset has {level} % of battery left."),
+                    );
+                    say!("low battery warning at {level} %");
+                }
                 status.set(&status_text(
                     device,
                     dry_run,

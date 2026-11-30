@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -34,6 +34,8 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_STATUS: u32 = WM_APP + 2;
 /// Sent by [`Status::set_battery`] to redraw the icon.
 const WM_NUMBER: u32 = WM_APP + 3;
+/// Sent by [`Status::notify`] to show a notification.
+const WM_BALLOON: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
 const MENU_QUIT: usize = 1;
 /// Menu identifier of the caller's item with id 0; the item with id `n` is
@@ -102,6 +104,15 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Copies `text` into a fixed-size, null-terminated UTF-16 field, cut if
+/// it does not fit. The last slot stays zero.
+fn fill(field: &mut [u16], text: &str) {
+    let room = field.len().saturating_sub(1);
+    for (slot, unit) in field.iter_mut().zip(text.encode_utf16().take(room)) {
+        *slot = unit;
+    }
+}
+
 /// What the window procedure needs; owned by [`Tray`], reached from the
 /// window through its user data slot.
 struct State {
@@ -117,6 +128,8 @@ struct State {
     /// Never borrowed, only taken and put back: the window procedure can be
     /// entered again while it is running.
     drawn: Cell<Option<Icon>>,
+    /// The title and text of the notification to show next.
+    balloon: Arc<Mutex<Option<(String, String)>>>,
     /// Broadcast by the shell when the taskbar is (re)created, for instance
     /// after Explorer restarts: icons must be added again.
     taskbar_created: u32,
@@ -142,12 +155,10 @@ impl State {
         let drawn = self.drawn.take();
         data.hIcon = drawn.as_ref().map_or(self.icon, Icon::handle);
         self.drawn.set(drawn);
-        let tip = format!("{}\n{}", self.app_name, self.status());
-        // The last slot stays zero: the tooltip must be null-terminated.
-        let room = data.szTip.len() - 1;
-        for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(room)) {
-            *slot = unit;
-        }
+        fill(
+            &mut data.szTip,
+            &format!("{}\n{}", self.app_name, self.status()),
+        );
         data
     }
 
@@ -159,6 +170,28 @@ impl State {
         // SAFETY: `data` is a fully initialised NOTIFYICONDATAW with its
         // size set, alive for the duration of the call.
         unsafe { Shell_NotifyIconW(action, &raw const data) };
+    }
+
+    /// Shows the waiting notification, if any, as a Windows notification
+    /// coming from the icon. Ignored by the shell when notifications are
+    /// turned off or in "do not disturb".
+    fn balloon(&self, hwnd: HWND) {
+        let Some((title, text)) = self.balloon.lock().ok().and_then(|mut next| next.take()) else {
+            return;
+        };
+        // SAFETY: NOTIFYICONDATAW is plain data made of integers, handles
+        // and arrays, for which the all-zero pattern is a valid value.
+        let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        data.cbSize = u32::try_from(size_of::<NOTIFYICONDATAW>()).unwrap_or(0);
+        data.hWnd = hwnd;
+        data.uID = ICON_ID;
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING;
+        fill(&mut data.szInfoTitle, &title);
+        fill(&mut data.szInfo, &text);
+        // SAFETY: `data` is a fully initialised NOTIFYICONDATAW with its
+        // size set, alive for the duration of the call.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &raw const data) };
     }
 
     /// Draws the icon for the battery level to show, or goes back to the program
@@ -275,6 +308,10 @@ extern "system" fn window_proc(
             state.redraw(hwnd);
             0
         }
+        WM_BALLOON => {
+            state.balloon(hwnd);
+            0
+        }
         WM_SETTINGCHANGE => {
             // The taskbar may have turned light or dark, or changed scale.
             state.redraw(hwnd);
@@ -303,6 +340,7 @@ pub struct Status {
     text: Arc<Mutex<String>>,
     items: Arc<Mutex<Vec<MenuItem>>>,
     battery: Arc<Mutex<Option<Badge>>>,
+    balloon: Arc<Mutex<Option<(String, String)>>>,
     /// The window handle as an integer, so that the value can cross threads.
     hwnd: isize,
 }
@@ -335,6 +373,16 @@ impl Status {
         // SAFETY: posting to a window handle is allowed from any thread and
         // fails cleanly when the window no longer exists.
         unsafe { PostMessageW(self.hwnd as HWND, WM_NUMBER, 0, 0) };
+    }
+
+    /// Shows a Windows notification coming from the icon.
+    pub fn notify(&self, title: &str, text: &str) {
+        if let Ok(mut next) = self.balloon.lock() {
+            *next = Some((title.to_owned(), text.to_owned()));
+        }
+        // SAFETY: posting to a window handle is allowed from any thread and
+        // fails cleanly when the window no longer exists.
+        unsafe { PostMessageW(self.hwnd as HWND, WM_BALLOON, 0, 0) };
     }
 
     pub fn set(&self, text: &str) {
@@ -430,6 +478,7 @@ impl Tray {
         let text = Arc::new(Mutex::new(status.to_owned()));
         let items = Arc::new(Mutex::new(Vec::new()));
         let battery = Arc::new(Mutex::new(None));
+        let balloon = Arc::new(Mutex::new(None));
         let state = Box::into_raw(Box::new(State {
             app_name: app_name.to_owned(),
             status: Arc::clone(&text),
@@ -438,6 +487,7 @@ impl Tray {
             icon,
             battery: Arc::clone(&battery),
             drawn: Cell::new(None),
+            balloon: Arc::clone(&balloon),
             taskbar_created,
         }));
         // SAFETY: `hwnd` is the live window created above; `state` points to
@@ -453,6 +503,7 @@ impl Tray {
                 text,
                 items,
                 battery,
+                balloon,
                 hwnd: hwnd as isize,
             },
         ))

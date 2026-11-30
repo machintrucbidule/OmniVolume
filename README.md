@@ -41,6 +41,10 @@ The protocol used was worked out by observation; see
   tray icon can show it instead of the OmniVolume icon: as a number, large or small,
   as a gauge that goes from green to red, or as both (your choice). A lightning
   bolt appears in its top right corner while the headset charges from a cable.
+- **Low battery warning.** A Windows notification when the headset's battery
+  reaches 20 %, once per discharge: another one only comes after a charge. The level
+  can be changed, or the warning turned off, with `low_battery_alert` in the settings
+  file.
 - **From the tray icon.** No window: everything is in the menu of the orange icon next
   to the clock, including starting with Windows.
 - **Updates in one click.** A newer version is offered in the menu, downloaded and

@@ -7,17 +7,20 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- A Windows notification when the headset's battery reaches 20 %, once per
+  discharge. Set `low_battery_alert` in the settings file to another level
+  (1 to 99) or to `"off"`.
+- While the headset is switched off, the tooltip and the menu say so
+  ("Base station connected", then "Headset switched off or out of range")
+  instead of leaving out the battery line.
+
 ### Changed
 
 - Untested models: the Arctis Nova Pro Wireless and the Nova Pro with
   GameDAC Gen 2 are sent the volume command `06 25 XX`, reported as working
   on a Nova Pro Wireless by another project, instead of `06 21 00 XX`.
-
-### Added
-
-- While the headset is switched off, the tooltip and the menu say so
-  ("Base station connected", then "Headset switched off or out of range")
-  instead of leaving out the battery line.
 
 ## [0.2.2]
 

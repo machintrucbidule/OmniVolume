@@ -198,10 +198,25 @@ By hand, on 2026-11-29: the submenu; the four styles at the display scale
 in use; the setting kept across a restart and undone from the menu. On
 2026-11-30: the bolt in the four styles, shown when the cable is plugged
 in, already there when the program starts with the cable plugged in, gone
-when it is pulled out. Not verified: the colours of a low level, and what the device reports while the headset is switched
-off. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
+when it is pulled out. Not verified: the colours of a low level. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
 and both taskbar colours, on battery and charging, is drawn by
 `probe badge FILE.bmp`.
+
+**R27. A Windows notification warns when the headset's battery is low,
+once per discharge.** It comes the first time the level is at or below the
+threshold (20 % by default, `low_battery_alert` in the settings file, or
+`off`), including when the program starts with a low battery. The next one
+needs the level to come back at least five points above the threshold,
+which takes a charge. Nothing is said while the headset charges or cannot
+be reached.
+Tests: `battery_alert::a_discharge_warns_once_at_the_threshold`,
+`battery_alert::a_level_going_back_and_forth_around_the_threshold_warns_once`,
+`battery_alert::a_charge_allows_a_new_warning_on_the_next_discharge`,
+`battery_alert::a_short_charge_that_does_not_lift_the_level_does_not_warn_again`,
+`battery_alert::a_program_started_on_a_low_battery_warns_at_once`,
+`battery_alert::nothing_is_said_while_charging_or_away_or_when_turned_off`,
+`config::mistakes_are_refused_with_their_line`.
+Not verified by hand yet: the notification as Windows shows it.
 
 **R20. "Start with Windows" adds and removes a shortcut in the Startup
 folder, and nothing else.**

@@ -21,6 +21,7 @@ const ICON_BATTERY: &str = "battery";
 const ICON_BATTERY_SMALL: &str = "battery_small";
 const ICON_GAUGE: &str = "gauge";
 const ICON_GAUGE_NUMBER: &str = "gauge_number";
+const LOW_BATTERY_ALERT: &str = "low_battery_alert";
 const OFF: &str = "off";
 const ON: &str = "on";
 
@@ -60,7 +61,14 @@ pub struct Config {
     /// Look for a newer release when the program starts.
     pub check_updates: bool,
     pub tray_icon: TrayIcon,
+    /// Warn once per discharge when the headset's battery is at or below
+    /// this percentage; `None` never warns.
+    pub low_battery_alert: Option<u8>,
 }
+
+/// The level at which the low-battery warning is given by default: where
+/// the battery number turns orange.
+pub const LOW_BATTERY_DEFAULT: u8 = 20;
 
 impl Default for Config {
     fn default() -> Self {
@@ -70,6 +78,7 @@ impl Default for Config {
             experimental_devices: true,
             check_updates: true,
             tray_icon: TrayIcon::default(),
+            low_battery_alert: Some(LOW_BATTERY_DEFAULT),
         }
     }
 }
@@ -102,6 +111,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut experimental_seen = false;
     let mut updates_seen = false;
     let mut icon_seen = false;
+    let mut alert_seen = false;
     // Some editors put a byte order mark at the start of the file.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (index, raw_line) in text.lines().enumerate() {
@@ -224,6 +234,29 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
                     }
                 };
             }
+            LOW_BATTERY_ALERT => {
+                if alert_seen {
+                    return Err(ConfigError::Duplicate {
+                        line,
+                        key: key.to_owned(),
+                    });
+                }
+                alert_seen = true;
+                config.low_battery_alert = match value {
+                    OFF => None,
+                    percent => Some(
+                        percent
+                            .parse::<u8>()
+                            .ok()
+                            .filter(|percent| (1..=99).contains(percent))
+                            .ok_or_else(|| ConfigError::InvalidValue {
+                                line,
+                                key: key.to_owned(),
+                                value: value.to_owned(),
+                            })?,
+                    ),
+                };
+            }
             _ => {
                 return Err(ConfigError::UnknownKey {
                     line,
@@ -256,6 +289,9 @@ pub fn render(config: &Config) -> String {
         TrayIcon::Gauge => ICON_GAUGE,
         TrayIcon::GaugeNumber => ICON_GAUGE_NUMBER,
     };
+    let alert = config
+        .low_battery_alert
+        .map_or_else(|| OFF.to_owned(), |percent| percent.to_string());
     format!(
         "# OmniVolume settings. Restart OmniVolume after changing this file.\n\
          \n\
@@ -297,7 +333,13 @@ pub fn render(config: &Config) -> String {
          #                    to red), with the number inside.\n\
          # The battery is only shown while its level is known; the OmniVolume\n\
          # icon the rest of the time.\n\
-         {TRAY_ICON} = \"{icon}\"\n"
+         {TRAY_ICON} = \"{icon}\"\n\
+         \n\
+         # A Windows notification when the headset's battery runs low, once per\n\
+         # discharge: another one only comes after a charge.\n\
+         #   \"{LOW_BATTERY_DEFAULT}\":  at {LOW_BATTERY_DEFAULT} % or less (any number from 1 to 99).\n\
+         #   \"{OFF}\": never.\n\
+         {LOW_BATTERY_ALERT} = \"{alert}\"\n"
     )
 }
 
@@ -312,14 +354,17 @@ mod tests {
                 for experimental_devices in [false, true] {
                     for check_updates in [false, true] {
                         for tray_icon in TrayIcon::ALL {
-                            let config = Config {
-                                slider_grid,
-                                volume_curve,
-                                experimental_devices,
-                                check_updates,
-                                tray_icon,
-                            };
-                            assert_eq!(parse(&render(&config)), Ok(config));
+                            for low_battery_alert in [None, Some(1), Some(20), Some(99)] {
+                                let config = Config {
+                                    slider_grid,
+                                    volume_curve,
+                                    experimental_devices,
+                                    check_updates,
+                                    tray_icon,
+                                    low_battery_alert,
+                                };
+                                assert_eq!(parse(&render(&config)), Ok(config));
+                            }
                         }
                     }
                 }
@@ -335,6 +380,7 @@ mod tests {
         assert!(Config::default().experimental_devices);
         assert!(Config::default().check_updates);
         assert_eq!(Config::default().tray_icon, TrayIcon::Logo);
+        assert_eq!(Config::default().low_battery_alert, Some(20));
         // A file written before a setting existed keeps working.
         assert_eq!(
             parse("slider_grid = \"headset\"\n"),
@@ -344,6 +390,7 @@ mod tests {
                 experimental_devices: true,
                 check_updates: true,
                 tray_icon: TrayIcon::Logo,
+                low_battery_alert: Some(20),
             })
         );
     }
@@ -381,6 +428,7 @@ mod tests {
                 experimental_devices: true,
                 check_updates: true,
                 tray_icon: TrayIcon::Logo,
+                low_battery_alert: Some(20),
             })
         );
     }
@@ -411,6 +459,16 @@ mod tests {
                 value: "batery".to_owned(),
             })
         );
+        for wrong in ["0", "100", "twenty", "-5", ""] {
+            assert_eq!(
+                parse(&format!("low_battery_alert = \"{wrong}\"\n")),
+                Err(ConfigError::InvalidValue {
+                    line: 1,
+                    key: "low_battery_alert".to_owned(),
+                    value: wrong.to_owned(),
+                })
+            );
+        }
         assert_eq!(
             parse("slider_gird = \"headset\"\n"),
             Err(ConfigError::UnknownKey {
