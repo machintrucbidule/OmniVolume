@@ -159,8 +159,11 @@ was added; that wait itself has no automated test.
 ## Settings, log, shell integration
 
 **R17. Settings are read from a commented text file; a file with a mistake
-is refused as a whole, with the line, and the defaults are used.**
+is refused as a whole, with the line, and the defaults are used. A valid
+file that lacks a setting, because an older version wrote it, is written
+again with its values and the missing settings at their defaults.**
 Tests: `config::what_is_written_is_read_back_the_same`,
+`config::a_file_lacking_a_setting_is_incomplete`,
 `config::an_empty_file_means_the_defaults`,
 `config::what_a_text_editor_adds_is_tolerated`,
 `config::mistakes_are_refused_with_their_line`. By hand: a deliberate

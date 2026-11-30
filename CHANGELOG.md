@@ -20,6 +20,9 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ### Changed
 
+- A settings file written by an older version is completed at start with
+  the settings added since, at their default values and with their
+  explanation; the values it had are kept.
 - Untested models: the Arctis Nova Pro Wireless and the Nova Pro with
   GameDAC Gen 2 are sent the volume command `06 25 XX`, reported as working
   on a Nova Pro Wireless by another project, instead of `06 21 00 XX`.

@@ -434,15 +434,17 @@ fn config_path() -> Option<PathBuf> {
 }
 
 /// Reads the settings file, creating it with the defaults when it does not
-/// exist yet (never in dry-run mode). Falls back on the defaults, with the
-/// reason, when the file cannot be used.
+/// exist yet, and writing it again when it lacks a setting added since it
+/// was written (never in dry-run mode). Falls back on the defaults, with
+/// the reason, when the file cannot be used.
 fn load_config(dry_run: bool) -> (Config, Option<String>) {
     let Some(path) = config_path() else {
         return (Config::default(), Some("APPDATA is not set".to_owned()));
     };
     match std::fs::read_to_string(&path) {
         Ok(text) => match config::parse(&text) {
-            Ok(config) => (config, None),
+            Ok(config) if dry_run || config::is_complete(&text) => (config, None),
+            Ok(config) => (config, save_config(&config)),
             Err(err) => (Config::default(), Some(format!("config.toml, {err}"))),
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {

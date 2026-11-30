@@ -268,6 +268,33 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     Ok(config)
 }
 
+/// Every setting the file can hold.
+const KEYS: [&str; 6] = [
+    SLIDER_GRID,
+    VOLUME_CURVE,
+    EXPERIMENTAL_DEVICES,
+    CHECK_UPDATES,
+    TRAY_ICON,
+    LOW_BATTERY_ALERT,
+];
+
+/// Whether the file sets every setting. A file written by an older version
+/// lacks the settings added since; it is then written again, with the
+/// values it had and the defaults for the others, so that the new
+/// settings appear in it with their explanation.
+#[must_use]
+pub fn is_complete(text: &str) -> bool {
+    KEYS.iter().all(|wanted| {
+        text.lines().any(|line| {
+            let line = line.trim().trim_start_matches('\u{feff}');
+            !line.starts_with('#')
+                && line
+                    .split_once('=')
+                    .is_some_and(|(key, _)| key.trim() == *wanted)
+        })
+    })
+}
+
 /// The settings as a commented file, ready to be written.
 #[must_use]
 pub fn render(config: &Config) -> String {
@@ -370,6 +397,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_lacking_a_setting_is_incomplete() {
+        let full = render(&Config::default());
+        assert!(is_complete(&full));
+        // As written by version 0.2.2, before the low battery warning.
+        let older: String = full
+            .lines()
+            .filter(|line| !line.starts_with("low_battery_alert"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert!(!is_complete(&older));
+        assert!(!is_complete(&format!(
+            "{older}# low_battery_alert = \"20\"\n"
+        )));
+        assert!(is_complete(&format!(
+            "{older}low_battery_alert=\"off\"\r\n"
+        )));
+        assert!(!is_complete(""));
     }
 
     #[test]
