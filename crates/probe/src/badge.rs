@@ -4,16 +4,21 @@
 
 use std::path::Path;
 
-use omnivolume_win::badge::{self, Style};
+use omnivolume_win::badge::{self, Badge, Style};
 
 /// Icon sizes at 100, 125, 150 and 200 % display scale.
 const SIZES: [u16; 4] = [16, 20, 24, 32];
 const LEVELS: [u8; 6] = [100, 67, 41, 20, 8, 0];
-const STYLES: [Style; 4] = [
-    Style::Number,
-    Style::NumberSmall,
-    Style::Gauge,
-    Style::GaugeNumber,
+/// Each style, on battery then charging.
+const STYLES: [(Style, bool); 8] = [
+    (Style::Number, false),
+    (Style::Number, true),
+    (Style::NumberSmall, false),
+    (Style::NumberSmall, true),
+    (Style::Gauge, false),
+    (Style::Gauge, true),
+    (Style::GaugeNumber, false),
+    (Style::GaugeNumber, true),
 ];
 const CELL: usize = 40;
 /// (taskbar colour, whether it counts as light).
@@ -33,7 +38,7 @@ pub fn run(out: &Path) -> Result<(), BadgeError> {
     let height = STYLES.len() * THEMES.len() * CELL;
     let mut sheet = vec![0u8; width * height * 3];
     for (theme_index, (background, light)) in THEMES.iter().enumerate() {
-        for (style_index, &style) in STYLES.iter().enumerate() {
+        for (style_index, &(style, charging)) in STYLES.iter().enumerate() {
             let top = (theme_index * STYLES.len() + style_index) * CELL;
             for pixel in sheet[top * width * 3..(top + CELL) * width * 3]
                 .as_chunks_mut::<3>()
@@ -45,7 +50,12 @@ pub fn run(out: &Path) -> Result<(), BadgeError> {
                 for (level_index, &level) in LEVELS.iter().enumerate() {
                     let side = usize::from(size);
                     let left = (size_index * LEVELS.len() + level_index) * CELL + (CELL - side) / 2;
-                    let icon = badge::battery_icon(level, style, size, *light)
+                    let shown = Badge {
+                        percent: level,
+                        style,
+                        charging,
+                    };
+                    let icon = badge::battery_icon(shown, size, *light)
                         .ok_or(BadgeError::Draw(level, size))?;
                     let pixels = badge::preview(&icon, size, *background)
                         .ok_or(BadgeError::Draw(level, size))?;

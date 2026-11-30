@@ -285,6 +285,15 @@ pub enum Style {
     GaugeNumber,
 }
 
+/// What the icon shows: a battery level, how, and whether the headset is
+/// charging, which adds a lightning bolt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Badge {
+    pub percent: u8,
+    pub style: Style,
+    pub charging: bool,
+}
+
 /// From this level down, a number alone is drawn in the warning colour.
 const LOW_PERCENT: u8 = 20;
 // Colours of a number alone and of the outline of the gauge: (normal, low)
@@ -428,8 +437,8 @@ fn overlay(pixels: &mut [u8], coverage: &[u8], rgb: [u8; 3]) {
 
 /// The battery drawn lying down, its tip to the right: an outline in the
 /// colour `line`, and inside it a bar whose length and colour follow
-/// `percent`.
-fn gauge(size: usize, percent: u8, line: [u8; 3]) -> Vec<u8> {
+/// `percent`. It spans `span` sixteenths of the icon, tip included.
+fn gauge(size: usize, percent: u8, line: [u8; 3], span: i32) -> Vec<u8> {
     let side = i32::try_from(size).unwrap_or(0);
     // One sixteenth of the icon, in eighths of a pixel.
     let unit = side * PX / 16;
@@ -439,7 +448,7 @@ fn gauge(size: usize, percent: u8, line: [u8; 3]) -> Vec<u8> {
     let body = Rounded {
         left: 0,
         top,
-        right: snap(unit * 14),
+        right: snap(unit * (span - 2)),
         bottom: top + height,
         radius: unit * 2,
     };
@@ -471,15 +480,15 @@ fn gauge(size: usize, percent: u8, line: [u8; 3]) -> Vec<u8> {
 }
 
 /// A battery tall enough for digits, its tip to the right, filled with
-/// `colour`; and the rectangle left for the digits, a stroke away from its
-/// edge.
-fn battery_block(size: usize, colour: [u8; 3]) -> (Vec<u8>, Rect) {
+/// `colour`, spanning `span` sixteenths of the icon; and the rectangle left
+/// for the digits, a stroke away from its edge.
+fn battery_block(size: usize, colour: [u8; 3], span: i32) -> (Vec<u8>, Rect) {
     let side = i32::try_from(size).unwrap_or(0);
     let unit = side * PX / 16;
     let body = Rounded {
         left: 0,
         top: snap(unit * 2),
-        right: snap(unit * 14),
+        right: snap(unit * (span - 2)),
         bottom: side * PX - snap(unit * 2),
         radius: unit * 5 / 2,
     };
@@ -505,32 +514,110 @@ fn battery_block(size: usize, colour: [u8; 3]) -> (Vec<u8>, Rect) {
     (pixels, within)
 }
 
+/// Corners of the lightning bolt, in thousandths of the width and height
+/// of its box, clockwise from the top left.
+const BOLT: [(i32, i32); 7] = [
+    (620, 0),
+    (880, 0),
+    (600, 400),
+    (1000, 400),
+    (300, 1000),
+    (420, 580),
+    (0, 580),
+];
+/// Where the bolt starts, in sixteenths of the icon from its left edge.
+const BOLT_LEFT: i32 = 11;
+/// Colour of the bolt on a dark taskbar, then on a light one.
+const BOLT_ON_DARK: [u8; 3] = [0xFF, 0xD2, 0x3F];
+const BOLT_ON_LIGHT: [u8; 3] = [0xB8, 0x7A, 0x00];
+
+/// A rectangle in eighths of a pixel: left, top, width, height.
+type Rect8 = (i32, i32, i32, i32);
+
+/// The bolt fitted in `frame`, as a polygon in eighths of a pixel.
+fn bolt_outline(frame: Rect8) -> [(i32, i32); 7] {
+    let (left, top, width, height) = frame;
+    BOLT.map(|(x, y)| (left + x * width / 1000, top + y * height / 1000))
+}
+
+/// Whether a point is inside a polygon (even-odd rule).
+fn inside(points: &[(i32, i32)], x: i32, y: i32) -> bool {
+    let mut odd = false;
+    let Some(&last) = points.last() else {
+        return false;
+    };
+    let mut previous = last;
+    for &point in points {
+        let ((x1, y1), (x2, y2)) = (previous, point);
+        if (y1 > y) != (y2 > y) {
+            // Where the edge crosses the row of the point.
+            let cross = i64::from(x1) + i64::from(x2 - x1) * i64::from(y - y1) / i64::from(y2 - y1);
+            if i64::from(x) < cross {
+                odd = !odd;
+            }
+        }
+        previous = point;
+    }
+    odd
+}
+
+/// Draws the bolt in `frame` over `pixels`, in `colour`.
+fn add_bolt(pixels: &mut [u8], size: usize, frame: Rect8, colour: [u8; 3]) {
+    let points = bolt_outline(frame);
+    let bolt = rasterise(size, |x, y| inside(&points, x, y).then_some(colour));
+    let coverage: Vec<u8> = bolt.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+    overlay(pixels, &coverage, colour);
+}
+
 /// The pixels of the icon for `percent` in `style`: 4 bytes per pixel (red,
 /// green, blue, alpha), top row first.
-fn battery_pixels(percent: u8, style: Style, size: usize, light_taskbar: bool) -> Option<Vec<u8>> {
+fn battery_pixels(badge: Badge, size: usize, light_taskbar: bool) -> Option<Vec<u8>> {
+    let Badge {
+        percent,
+        style,
+        charging,
+    } = badge;
     let (normal, low) = if light_taskbar { ON_LIGHT } else { ON_DARK };
+    let bolt_colour = if light_taskbar {
+        BOLT_ON_LIGHT
+    } else {
+        BOLT_ON_DARK
+    };
     let alone = if percent <= LOW_PERCENT { low } else { normal };
-    let whole = (0, 0, size, size);
+    let side = i32::try_from(size).ok()?;
+    let unit = side * PX / 16;
+    // When charging, the bolt takes a column on the right, and the level
+    // is drawn in what is left, so that nothing covers it.
+    let (span, column) = if charging {
+        (
+            BOLT_LEFT,
+            size - usize::try_from(unit * BOLT_LEFT / PX).ok()?,
+        )
+    } else {
+        (16, 0)
+    };
+    let digits_area = (0, 0, size - column, size);
     let mut pixels = vec![0u8; size * size * 4];
     match style {
         Style::Number => {
             overlay(
                 &mut pixels,
-                &digits(percent, size, (size, size), whole)?,
+                &digits(percent, size, (digits_area.2, size), digits_area)?,
                 alone,
             );
         }
         Style::NumberSmall => {
-            let side = (size * 3).div_ceil(4);
+            let small = (size * 3).div_ceil(4);
+            let fit = (small.min(digits_area.2), small);
             overlay(
                 &mut pixels,
-                &digits(percent, size, (side, side), whole)?,
+                &digits(percent, size, fit, digits_area)?,
                 alone,
             );
         }
-        Style::Gauge => pixels = gauge(size, percent, normal),
+        Style::Gauge => pixels = gauge(size, percent, normal, span),
         Style::GaugeNumber => {
-            let (frame, within) = battery_block(size, gauge_colour(GAUGE_DEEP, percent));
+            let (frame, within) = battery_block(size, gauge_colour(GAUGE_DEEP, percent), span);
             pixels = frame;
             let fit = (within.2.saturating_sub(1), within.3.saturating_sub(1));
             let text = percent.to_string();
@@ -539,19 +626,27 @@ fn battery_pixels(percent: u8, style: Style, size: usize, light_taskbar: bool) -
             overlay(&mut pixels, &coverage, WHITE);
         }
     }
+    if charging {
+        let frame = (
+            unit * BOLT_LEFT,
+            unit * 5 / 2,
+            unit * (16 - BOLT_LEFT),
+            unit * 11,
+        );
+        add_bolt(&mut pixels, size, frame, bolt_colour);
+    }
     Some(pixels)
 }
 
-/// A square icon of `size` pixels showing the battery level `percent` in
-/// `style`, for a light or a dark taskbar. `None` when Windows cannot draw
-/// it.
+/// A square icon of `size` pixels showing `badge`, for a light or a dark
+/// taskbar. `None` when Windows cannot draw it.
 #[must_use]
-pub fn battery_icon(percent: u8, style: Style, size: u16, light_taskbar: bool) -> Option<Icon> {
+pub fn battery_icon(badge: Badge, size: u16, light_taskbar: bool) -> Option<Icon> {
     let size = usize::from(size);
     if size == 0 {
         return None;
     }
-    let source = battery_pixels(percent, style, size, light_taskbar)?;
+    let source = battery_pixels(badge, size, light_taskbar)?;
     let (colour, bits) = dib(size, size)?;
     // One bit per pixel, rows padded to 16 bits. All zero: the transparency
     // comes from the alpha values of the colour bitmap.

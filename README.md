@@ -39,7 +39,8 @@ The protocol used was worked out by observation; see
   quieter of the two sides wins, so the sound never gets louder by itself.
 - **Battery level.** The headset's charge is in the tooltip and in the menu, and the
   tray icon can show it instead of the OmniVolume icon: as a number, large or small,
-  as a gauge that goes from green to red, or as both (your choice).
+  as a gauge that goes from green to red, or as both (your choice). A lightning
+  bolt appears beside it while the headset charges from a cable.
 - **From the tray icon.** No window: everything is in the menu of the orange icon next
   to the clock, including starting with Windows.
 - **Updates in one click.** A newer version is offered in the menu, downloaded and
@@ -118,6 +119,8 @@ be behind the **^** arrow of the taskbar. The menu holds everything:
   with the number inside. A number alone is light or dark like the taskbar, and
   orange from 20 % down. The gauge empties, green down to 80 % then turning yellow
   and red by degrees; with the number inside, the whole battery takes that colour.
+  While the headset charges from a cable, a lightning bolt stands on the right and
+  the level is drawn narrower beside it;
   The OmniVolume icon comes back while the level is not known (headset unplugged or
   switched off);
 - **Start with Windows**: adds or removes a shortcut in your Startup folder;

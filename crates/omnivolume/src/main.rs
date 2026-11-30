@@ -32,7 +32,7 @@ use omnivolume_core::reconnect::Reconnect;
 use omnivolume_core::sync::{Clock, Engine, Millis};
 use omnivolume_core::update::Version;
 use omnivolume_win::audio_watch::Watcher;
-use omnivolume_win::badge::Style;
+use omnivolume_win::badge::{Badge, Style};
 use omnivolume_win::console;
 use omnivolume_win::hid::{self, Reader};
 use omnivolume_win::hid_out::Writer;
@@ -655,9 +655,10 @@ fn attach(generation: u32, tx: &Sender<Message>) -> Output {
     }
 }
 
-/// What the icon shows: the battery level and its style, or the program
-/// icon (`None`) when that is the choice or while the level is not known.
-fn badge(tray_icon: TrayIcon, battery: Option<Battery>) -> Option<(u8, Style)> {
+/// What the icon shows: the battery level, its style and whether it is
+/// charging, or the program icon (`None`) when that is the choice or while
+/// the level is not known.
+fn badge(tray_icon: TrayIcon, battery: Option<Battery>) -> Option<Badge> {
     let style = match tray_icon {
         TrayIcon::Logo => return None,
         TrayIcon::Number => Style::Number,
@@ -665,7 +666,12 @@ fn badge(tray_icon: TrayIcon, battery: Option<Battery>) -> Option<(u8, Style)> {
         TrayIcon::Gauge => Style::Gauge,
         TrayIcon::GaugeNumber => Style::GaugeNumber,
     };
-    level(battery).map(|percent| (percent, style))
+    let charging = battery.is_some_and(|battery| battery.charging());
+    level(battery).map(|percent| Badge {
+        percent,
+        style,
+        charging,
+    })
 }
 
 /// The headset's charge in percent, when it is known and can be shown.
@@ -678,11 +684,16 @@ fn status_text(
     dry_run: bool,
     output: &str,
     problem: Option<&String>,
-    level: Option<u8>,
+    battery: Option<Battery>,
 ) -> String {
     let mode = if dry_run { " (dry run)" } else { "" };
-    let level = level
-        .map(|level| format!("\nBattery: {level} %"))
+    let charging = if battery.is_some_and(|battery| battery.charging()) {
+        ", charging"
+    } else {
+        ""
+    };
+    let level = level(battery)
+        .map(|level| format!("\nBattery: {level} %{charging}"))
         .unwrap_or_default();
     let problem = problem
         .map(|problem| format!("\nSettings: {problem}"))
@@ -729,7 +740,7 @@ fn run(
         dry_run,
         &output,
         config_problem.as_ref(),
-        level(battery),
+        battery,
     ));
     say!("output: {output}");
     say!("slider grid: {grid:?}");
@@ -897,7 +908,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 (
                     format!("volume curve: {curve:?}"),
@@ -917,7 +928,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 status.set_battery(badge(tray_icon, battery));
                 say!("tray icon: {tray_icon:?}");
@@ -933,7 +944,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 status.set_battery(badge(tray_icon, battery));
                 let stamp = clock.0.elapsed().as_secs_f64();
@@ -959,7 +970,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 say!("slider grid: {grid:?}");
                 continue;
@@ -978,7 +989,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 (
                     format!("output: {output}"),
@@ -1015,7 +1026,7 @@ fn run(
                                 dry_run,
                                 &output,
                                 config_problem.as_ref(),
-                                level(battery),
+                                battery,
                             ));
                             continue;
                         }
@@ -1040,7 +1051,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 (
                     format!("device connected: {}", model.name),
@@ -1061,7 +1072,7 @@ fn run(
                     dry_run,
                     &output,
                     config_problem.as_ref(),
-                    level(battery),
+                    battery,
                 ));
                 (format!("device lost ({reason})"), controller.device_lost())
             }

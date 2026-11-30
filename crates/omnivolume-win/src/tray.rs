@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SETTINGCHANGE, WNDCLASSW,
 };
 
-use crate::badge::{self, Icon, Style};
+use crate::badge::{self, Badge, Icon};
 
 /// Sent by the shell to the hidden window when the icon is clicked.
 const WM_TRAY: u32 = WM_APP + 1;
@@ -112,7 +112,7 @@ struct State {
     on_command: Box<dyn Fn(u16)>,
     icon: HICON,
     /// The battery level to show instead of the program icon, and how.
-    battery: Arc<Mutex<Option<(u8, Style)>>>,
+    battery: Arc<Mutex<Option<Badge>>>,
     /// The icon drawn for that level; it must outlive its use by the shell.
     /// Never borrowed, only taken and put back: the window procedure can be
     /// entered again while it is running.
@@ -165,12 +165,11 @@ impl State {
     /// icon, and hands the result to the shell.
     fn redraw(&self, hwnd: HWND) {
         let battery = self.battery.lock().map(|battery| *battery).unwrap_or(None);
-        let icon = battery.and_then(|(percent, style)| {
+        let icon = battery.and_then(|shown| {
             // SAFETY: no preconditions.
             let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
             badge::battery_icon(
-                percent,
-                style,
+                shown,
                 u16::try_from(size).unwrap_or(16),
                 badge::taskbar_is_light(),
             )
@@ -303,7 +302,7 @@ extern "system" fn window_proc(
 pub struct Status {
     text: Arc<Mutex<String>>,
     items: Arc<Mutex<Vec<MenuItem>>>,
-    battery: Arc<Mutex<Option<(u8, Style)>>>,
+    battery: Arc<Mutex<Option<Badge>>>,
     /// The window handle as an integer, so that the value can cross threads.
     hwnd: isize,
 }
@@ -324,9 +323,9 @@ impl Status {
         }
     }
 
-    /// Shows a battery level (percent, style) in place of the program icon,
-    /// or the program icon again with `None`.
-    pub fn set_battery(&self, battery: Option<(u8, Style)>) {
+    /// Shows a battery level in place of the program icon, or the program
+    /// icon again with `None`.
+    pub fn set_battery(&self, battery: Option<Badge>) {
         if let Ok(mut current) = self.battery.lock() {
             if *current == battery {
                 return;

@@ -183,14 +183,18 @@ on a dark taskbar and dark on a light one, and orange from 20 % down. The
 gauge empties; it is green down to 80 %, then turns yellow and red by
 degrees. With the number inside, the whole battery takes that colour, deeper,
 and the digits are white. The level is also a line of the tooltip and of the menu, whatever the icon
-shows.
+shows. While the headset charges from a cable, every style gets a lightning
+bolt in a column on its right, the level being drawn in the rest, and the
+tooltip and menu line add "charging"; the program icon is never changed.
 Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning`,
-`config::what_is_written_is_read_back_the_same`.
+`config::what_is_written_is_read_back_the_same`,
+`protocol::a_plugged_in_cable_is_announced_as_charging`.
 By hand, on 2026-11-29: the submenu; the four styles at the display scale
 in use; the setting kept across a restart and undone from the menu. Not
 verified: the colours of a low level, and what the device reports while the headset is switched
 off. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
-and both taskbar colours, is drawn by `probe badge FILE.bmp`.
+and both taskbar colours, on battery and charging, is drawn by
+`probe badge FILE.bmp`.
 
 **R20. "Start with Windows" adds and removes a shortcut in the Startup
 folder, and nothing else.**

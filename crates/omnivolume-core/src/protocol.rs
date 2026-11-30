@@ -12,6 +12,11 @@ const OPCODE_STATUS: u8 = 0xb0;
 /// off or out of range), according to another project; not observed here.
 const POWER_HEADSET_AWAY: u8 = 0x01;
 
+/// The power state byte while the headset charges from a cable. Seen on
+/// the Arctis Nova Pro Omni each time a charging cable was plugged in, with
+/// `0x08` coming back when it was pulled out.
+const POWER_CHARGING: u8 = 0x02;
+
 /// Battery levels as the base station reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Battery {
@@ -19,7 +24,7 @@ pub struct Battery {
     pub headset: u8,
     /// Charge of the battery in the base station's slot, in percent as sent.
     pub base: u8,
-    /// Power state as sent. `0x08` was seen with the headset in use.
+    /// Power state as sent: `0x08` on battery, `0x02` charging.
     pub power: u8,
 }
 
@@ -30,6 +35,14 @@ impl Battery {
     #[must_use]
     pub fn headset_percent(&self) -> Option<u8> {
         (self.power != POWER_HEADSET_AWAY && self.headset <= 100).then_some(self.headset)
+    }
+
+    /// Whether the headset is charging from a cable. Plugged in with a full
+    /// battery, the state is said to be another one (`0x04`, not observed),
+    /// which does not count as charging.
+    #[must_use]
+    pub fn charging(&self) -> bool {
+        self.power == POWER_CHARGING
     }
 }
 
@@ -342,6 +355,19 @@ mod tests {
         assert_eq!(battery(100, 0x02).headset_percent(), Some(100));
         assert_eq!(battery(70, 0x01).headset_percent(), None);
         assert_eq!(battery(101, 0x08).headset_percent(), None);
+    }
+
+    #[test]
+    fn a_plugged_in_cable_is_announced_as_charging() {
+        // As announced when a charging cable was plugged in, then pulled out.
+        let plugged = [0x07, 0xb7, 0x58, 0x64, 0x02];
+        let pulled = [0x07, 0xb7, 0x58, 0x64, 0x08];
+        let charging = |report: &[u8]| match decode_input(report) {
+            Ok(InputEvent::Battery(battery)) => Some(battery.charging()),
+            _ => None,
+        };
+        assert_eq!(charging(&plugged), Some(true));
+        assert_eq!(charging(&pulled), Some(false));
     }
 
     #[test]

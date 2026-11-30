@@ -299,8 +299,9 @@ The two sources disagree on the position of the value byte for opcode `25`.
   charging slot, in percent (assumed: from Linux-Arctis-Manager; `0x63` and
   `0x64` were seen, which fits a battery kept charged).
 - Byte 15 is a power state: `01` headset not reachable, `02` charging,
-  `04` plugged in and not charging, `08` running on battery (assumed: from
-  Linux-Arctis-Manager; only `08` was seen here, with the headset in use).
+  `04` plugged in and not charging, `08` running on battery (from
+  Linux-Arctis-Manager; `08` and `02` verified here, see below; `01` and
+  `04` assumed).
   The other bytes are settings, by the same source, and are not used.
 - The device announces a change by itself, with nothing asked, as
   `07 b7 HH BB PP` on the `0xFF00` collection: `HH` the headset's charge,
@@ -311,8 +312,15 @@ The two sources disagree on the position of the value byte for opcode `25`.
 - Over 150 seconds of passive monitoring with a steady level, no such
   report arrived (verified): the level is only announced when it changes.
   This is why the program asks once when the headset connects.
-- What is reported while the headset is switched off or charging is
-  unknown. To find out: passive monitoring while doing so.
+- Charging from a cable (verified, passive monitoring, Arctis Nova Pro
+  Omni): plugging a charging cable into the headset made the device
+  announce `07 b7 58 64 02` within seconds, while the base station showed
+  a lightning bolt on the headset's battery; pulling it out brought
+  `07 b7 58 64 08`. The same happened on a first try. The charge itself
+  did not change in between.
+- What is reported once a battery is full on the cable (`04` by the source
+  above) and while the headset is switched off is unknown. To find out:
+  passive monitoring while doing so.
 - The Nova Pro Wireless is said to report a level from 0 to 8 at the same
   place (assumed, from third-party projects), so nothing above is applied
   to that family.
