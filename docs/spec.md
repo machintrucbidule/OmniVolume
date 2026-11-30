@@ -141,7 +141,8 @@ Tests: `protocol::the_status_query_is_the_one_the_device_answered`,
 `protocol::switching_the_headset_off_and_on_is_announced`,
 `devices::only_the_checked_headset_is_asked_for_its_battery`.
 By hand, on 2026-11-29: the level shown at start against the one the
-headset gives.
+headset gives. On 2026-11-30: the headset switched off and on while the
+program runs, and the program started with the headset off.
 
 **R16. A lost headset is looked for again for about ten seconds, with a
 growing delay, then waited for: the search resumes when Windows reports
