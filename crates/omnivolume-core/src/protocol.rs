@@ -175,8 +175,9 @@ pub fn encode_set_volume(raw: u8) -> Result<[u8; COMMAND_REPORT_LEN], VolumeOutO
 pub enum VolumeCommand {
     /// `01 25 XX`: confirmed on the Arctis Nova Pro Omni.
     Omni,
-    /// `06 21 00 XX`: published for the Arctis Nova Pro Wireless by another
-    /// project, never sent by this one to a real device.
+    /// `06 25 XX`: the Omni's command with the `06` report id of the Arctis
+    /// Nova Pro Wireless, reported as working on one by another project;
+    /// never sent by this one to a real device.
     NovaProWireless,
 }
 
@@ -204,7 +205,7 @@ pub fn encode_volume(
         return Err(VolumeOutOfRange(raw).into());
     }
     let omni = [COMMAND_REPORT_ID, OPCODE_VOLUME, raw];
-    let nova_pro_wireless = [0x06, 0x21, 0x00, raw];
+    let nova_pro_wireless = [0x06, OPCODE_VOLUME, raw];
     let bytes: &[u8] = match command {
         VolumeCommand::Omni => &omni,
         VolumeCommand::NovaProWireless => &nova_pro_wireless,
@@ -235,8 +236,8 @@ mod tests {
     #[test]
     fn the_nova_pro_wireless_command_has_the_published_layout() {
         let report = encode_volume(VolumeCommand::NovaProWireless, 0x28, 31).unwrap();
-        assert_eq!(report[..4], [0x06, 0x21, 0x00, 0x28]);
-        assert!(report[4..].iter().all(|&b| b == 0));
+        assert_eq!(report[..3], [0x06, 0x25, 0x28]);
+        assert!(report[3..].iter().all(|&b| b == 0));
         assert_eq!(report.len(), 31);
     }
 

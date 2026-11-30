@@ -364,6 +364,14 @@ comes from public projects, read on 2026-11-28, and every item is **assumed**.
   write for it.
 - assumed: the Nova Pro Wireless prefixes commands with `06`; GGWP documents
   `06 21 00 XX` and `06 25 00 XX` as volume writes for `0x12E0` only.
+  VolumeRelay (read on 2026-11-30) documents `06 25 XX` instead, value
+  right after the opcode as on the Omni, and states that `06 25 1c` moved
+  the base display and the actual volume of one `0x12E0` to 50 %. It sends
+  it with `WriteFile` on the collection with usage page `0xFFC0`, report id
+  `06`, and states that the device sends no `07 25` back for a write. It
+  also states that the GameDAC Gen 2 and the Nova Elite take the same
+  write in Linux-Arctis-Manager; that is not so: those definitions only
+  read `07 25` (checked at the revision it cites).
 - assumed: the wired Nova Pro (GameDAC Gen 2) takes commands as HID class
   control transfers; no source documents a volume write for it.
 - unknown: product ids of the PlayStation and white editions of the Nova Pro
@@ -378,9 +386,12 @@ moves the Windows slider, and a volume command is sent to them:
 
 - assumed, never sent by this project to a real device: `01 25 XX` to the
   Nova Elite, on the assumption that it shares the Omni's command;
-- assumed, never sent by this project to a real device: `06 21 00 XX` to the
-  Nova Pro Wireless and to the wired Nova Pro, the command GGWP documents
-  for `0x12E0`.
+- assumed, never sent by this project to a real device: `06 25 XX` to the
+  Nova Pro Wireless and to the wired Nova Pro, the command VolumeRelay
+  reports as working on a `0x12E0`. Versions up to 0.2.2 sent GGWP's
+  `06 21 00 XX` instead. This program sends it with `HidD_SetOutputReport`
+  (a `SET_REPORT` control transfer), not `WriteFile`; whether that makes a
+  difference on these devices is unknown.
 
 Either report is padded with zeros to the output report length the device
 declares, and sent as a HID `SET_REPORT`, like for the Omni. Whether these
@@ -392,5 +403,6 @@ describes; it is not sent the status query. The other models are neither
 asked nor listened to.
 
 Sources: `github.com/Sapd/HeadsetControl`, `github.com/hughes/GGWP`,
+`github.com/SarKurd/VolumeRelay`,
 `github.com/Dymstro/nova-chatmix-linux`,
 `github.com/elegos/Linux-Arctis-Manager`.

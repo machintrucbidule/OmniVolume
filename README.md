@@ -61,8 +61,8 @@ them a volume command that nobody has confirmed with this program:
 
 - Nova Elite: the Omni's own command, on the assumption that both speak the same
   protocol;
-- Nova Pro Wireless and Nova Pro with GameDAC Gen 2: the command published for the
-  Nova Pro Wireless by another project.
+- Nova Pro Wireless and Nova Pro with GameDAC Gen 2: the command another project
+  reports as working on a Nova Pro Wireless.
 
 The menu then says "untested model". If it does not work on yours, or does something
 unexpected, please [open an issue](https://github.com/machintrucbidule/OmniVolume/issues):
