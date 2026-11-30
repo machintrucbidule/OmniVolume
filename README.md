@@ -104,6 +104,13 @@ downloading, that the file "isn't commonly downloaded": open the download list a
 choose **Keep**. Each release publishes the SHA-256 digest of the file
 (`OmniVolume.exe.sha256`), and the program is built from this repository by the
 [release workflow](.github/workflows/release.yml), so you can check what you run.
+From version 0.2.3, GitHub also signs a statement that the file was built by that
+workflow, from which commit. With the [GitHub CLI](https://cli.github.com), check it
+with:
+
+```
+gh attestation verify OmniVolume.exe --repo machintrucbidule/OmniVolume
+```
 
 ## Using it
 
@@ -169,7 +176,8 @@ downloaded or installed without your click.
 - The check at start can be turned off: set `check_updates = "off"` in the settings
   file. The menu line still works.
 - The digest catches a damaged file, not a release that would itself have been
-  tampered with.
+  tampered with. The signed statement above does, when you check it by hand; the
+  program itself does not check it.
 - The request is the same for everyone and carries nothing about you or your PC.
 
 ## Uninstalling

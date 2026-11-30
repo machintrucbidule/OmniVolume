@@ -15,6 +15,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 - While the headset is switched off, the tooltip and the menu say so
   ("Base station connected", then "Headset switched off or out of range")
   instead of leaving out the battery line.
+- Releases come with a signed build provenance attestation, checked with
+  `gh attestation verify OmniVolume.exe --repo machintrucbidule/OmniVolume`.
 
 ### Changed
 

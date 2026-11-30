@@ -2,13 +2,19 @@ name: Release
 
 # Pushing a tag such as v0.1.0 builds the executable and publishes it with
 # its SHA-256 and a version.txt: the three files the program's own update
-# check reads from the latest release.
+# check reads from the latest release. The executable also gets a signed
+# build provenance attestation: `gh attestation verify OmniVolume.exe
+# --repo machintrucbidule/OmniVolume` checks that it was built here.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+  # For the attestation: a signing certificate, then its storage.
+  id-token: write
+  attestations: write
+  artifact-metadata: write
 
 jobs:
   release:
@@ -40,6 +46,10 @@ jobs:
           sha256sum OmniVolume.exe > OmniVolume.exe.sha256
           cat OmniVolume.exe.sha256
           echo "${GITHUB_REF_NAME#v}" > version.txt
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: target/release/OmniVolume.exe
       - name: Publish
         shell: bash
         env:
