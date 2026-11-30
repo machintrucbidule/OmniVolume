@@ -167,7 +167,8 @@ Tests: `config::what_is_written_is_read_back_the_same`,
 `config::an_empty_file_means_the_defaults`,
 `config::what_a_text_editor_adds_is_tolerated`,
 `config::mistakes_are_refused_with_their_line`. By hand: a deliberate
-mistake, then repair from the menu.
+mistake, then repair from the menu; on 2026-11-30, a file without
+`low_battery_alert` completed at start.
 
 **R18. The log cannot grow past twice its limit, and no line is lost to the
 limit.**
@@ -219,7 +220,8 @@ Tests: `battery_alert::a_discharge_warns_once_at_the_threshold`,
 `battery_alert::a_program_started_on_a_low_battery_warns_at_once`,
 `battery_alert::nothing_is_said_while_charging_or_away_or_when_turned_off`,
 `config::mistakes_are_refused_with_their_line`.
-Not verified by hand yet: the notification as Windows shows it.
+By hand, on 2026-11-30: the notification shown once at start below the
+threshold (set to 99), none above it, a value of 100 refused with its line.
 
 **R20. "Start with Windows" adds and removes a shortcut in the Startup
 folder, and nothing else.**
