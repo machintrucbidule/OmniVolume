@@ -192,8 +192,10 @@ Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meani
 `config::what_is_written_is_read_back_the_same`,
 `protocol::a_plugged_in_cable_is_announced_as_charging`.
 By hand, on 2026-11-29: the submenu; the four styles at the display scale
-in use; the setting kept across a restart and undone from the menu. Not
-verified: the colours of a low level, and what the device reports while the headset is switched
+in use; the setting kept across a restart and undone from the menu. On
+2026-11-30: the bolt in the four styles, shown when the cable is plugged
+in, already there when the program starts with the cable plugged in, gone
+when it is pulled out. Not verified: the colours of a low level, and what the device reports while the headset is switched
 off. A preview of every style at 16, 20, 24 and 32 pixels, for six levels
 and both taskbar colours, on battery and charging, is drawn by
 `probe badge FILE.bmp`.

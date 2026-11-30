@@ -7,6 +7,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+## [0.2.2]
+
 ### Added
 
 - While the headset charges from a cable, a battery icon gets a lightning

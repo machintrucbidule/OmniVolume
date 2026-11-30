@@ -317,7 +317,10 @@ The two sources disagree on the position of the value byte for opcode `25`.
   announce `07 b7 58 64 02` within seconds, while the base station showed
   a lightning bolt on the headset's battery; pulling it out brought
   `07 b7 58 64 08`. The same happened on a first try. The charge itself
-  did not change in between.
+  did not change in between. Started with the cable plugged in, the
+  program showed the headset as charging, so byte 15 of the answer to the
+  status query read `02` too (verified through the program, not by
+  reading the bytes).
 - What is reported once a battery is full on the cable (`04` by the source
   above) and while the headset is switched off is unknown. To find out:
   passive monitoring while doing so.
