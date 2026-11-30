@@ -7,6 +7,8 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+## [0.2.3]
+
 ### Added
 
 - A Windows notification when the headset's battery reaches 20 %, once per
