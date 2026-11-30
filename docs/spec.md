@@ -130,13 +130,15 @@ assumption that they behave like the Omni; nobody has confirmed it.
 **R25. The headset's battery level is known as soon as the headset
 connects, then follows what the device announces. Only the model checked on
 real hardware is asked for it; a model of the same family is only listened
-to; nothing is shown for a headset that cannot be reached or for a value
-that is not a percentage.**
+to; no level is shown for a headset that cannot be reached or for a value
+that is not a percentage. A headset switched off is said so in the tooltip
+and the menu.**
 Tests: `protocol::the_status_query_is_the_one_the_device_answered`,
 `protocol::the_status_reply_gives_the_level_its_owner_read_on_the_device`,
 `protocol::other_reports_of_the_command_collection_are_not_battery_levels`,
 `protocol::no_level_is_shown_for_a_headset_that_is_away_or_a_value_out_of_range`,
 `protocol::captured_reports_decode_to_the_observed_events`,
+`protocol::switching_the_headset_off_and_on_is_announced`,
 `devices::only_the_checked_headset_is_asked_for_its_battery`.
 By hand, on 2026-11-29: the level shown at start against the one the
 headset gives.

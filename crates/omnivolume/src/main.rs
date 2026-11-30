@@ -692,9 +692,21 @@ fn status_text(
     } else {
         ""
     };
-    let level = level(battery)
-        .map(|level| format!("\nBattery: {level} %{charging}"))
-        .unwrap_or_default();
+    // The base station answers for a headset that is switched off: what is
+    // connected is then the base, not the headset.
+    let away = battery.is_some_and(|battery| battery.headset_away());
+    let device = if away {
+        device.replacen("Headset connected", "Base station connected", 1)
+    } else {
+        device.to_owned()
+    };
+    let level = if away {
+        "\nHeadset switched off or out of range".to_owned()
+    } else {
+        level(battery)
+            .map(|level| format!("\nBattery: {level} %{charging}"))
+            .unwrap_or_default()
+    };
     let problem = problem
         .map(|problem| format!("\nSettings: {problem}"))
         .unwrap_or_default();

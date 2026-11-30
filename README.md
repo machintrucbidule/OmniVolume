@@ -106,8 +106,8 @@ choose **Keep**. Each release publishes the SHA-256 digest of the file
 Click the OmniVolume icon next to the clock (either button). If you do not see it, it may
 be behind the **^** arrow of the taskbar. The menu holds everything:
 
-- the version, whether the headset is connected, its battery level, and the output
-  followed;
+- the version, whether the headset is connected (or switched off), its battery level,
+  and the output followed;
 - **Slider on even percentages** or **Slider on headset levels**: where the Windows
   slider is placed. On even percentages (the default) it stays on the 2 % steps of the
   volume keys, and about one wheel notch in nine does not move it. On headset levels it

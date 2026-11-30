@@ -8,8 +8,10 @@ const OPCODE_VOLUME: u8 = 0x25;
 const OPCODE_BATTERY: u8 = 0xb7;
 const OPCODE_STATUS: u8 = 0xb0;
 
-/// The power state byte when the headset itself cannot be reached (switched
-/// off or out of range), according to another project; not observed here.
+/// The power state byte when the headset itself cannot be reached. Seen on
+/// the Arctis Nova Pro Omni when the headset was switched off, with `0x08`
+/// coming back when it was switched on again; out of range is assumed to
+/// give the same.
 const POWER_HEADSET_AWAY: u8 = 0x01;
 
 /// The power state byte while the headset charges from a cable. Seen on
@@ -24,7 +26,8 @@ pub struct Battery {
     pub headset: u8,
     /// Charge of the battery in the base station's slot, in percent as sent.
     pub base: u8,
-    /// Power state as sent: `0x08` on battery, `0x02` charging.
+    /// Power state as sent: `0x08` on battery, `0x02` charging, `0x01`
+    /// headset switched off.
     pub power: u8,
 }
 
@@ -35,6 +38,13 @@ impl Battery {
     #[must_use]
     pub fn headset_percent(&self) -> Option<u8> {
         (self.power != POWER_HEADSET_AWAY && self.headset <= 100).then_some(self.headset)
+    }
+
+    /// Whether the headset cannot be reached: switched off, or (assumed)
+    /// out of range of the base station.
+    #[must_use]
+    pub fn headset_away(&self) -> bool {
+        self.power == POWER_HEADSET_AWAY
     }
 
     /// Whether the headset is charging from a cable. Plugged in with a full
@@ -368,6 +378,21 @@ mod tests {
         };
         assert_eq!(charging(&plugged), Some(true));
         assert_eq!(charging(&pulled), Some(false));
+    }
+
+    #[test]
+    fn switching_the_headset_off_and_on_is_announced() {
+        // As announced when the headset was switched off, then on again.
+        let off = [0x07, 0xb7, 0x00, 0x64, 0x01];
+        let on = [0x07, 0xb7, 0x52, 0x64, 0x08];
+        let state = |report: &[u8]| match decode_input(report) {
+            Ok(InputEvent::Battery(battery)) => {
+                Some((battery.headset_away(), battery.headset_percent()))
+            }
+            _ => None,
+        };
+        assert_eq!(state(&off), Some((true, None)));
+        assert_eq!(state(&on), Some((false, Some(82))));
     }
 
     #[test]

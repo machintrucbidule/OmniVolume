@@ -300,7 +300,7 @@ The two sources disagree on the position of the value byte for opcode `25`.
   `0x64` were seen, which fits a battery kept charged).
 - Byte 15 is a power state: `01` headset not reachable, `02` charging,
   `04` plugged in and not charging, `08` running on battery (from
-  Linux-Arctis-Manager; `08` and `02` verified here, see below; `01` and
+  Linux-Arctis-Manager; `08`, `02` and `01` verified here, see below;
   `04` assumed).
   The other bytes are settings, by the same source, and are not used.
 - The device announces a change by itself, with nothing asked, as
@@ -321,9 +321,24 @@ The two sources disagree on the position of the value byte for opcode `25`.
   program showed the headset as charging, so byte 15 of the answer to the
   status query read `02` too (verified through the program, not by
   reading the bytes).
+- Switching the headset off and on (verified, passive monitoring, one
+  try, Arctis Nova Pro Omni): switched off, the device announced
+  `07 b7 00 64 01` within about 20 seconds of the start of the session,
+  that is headset `0`, base `0x64`, power state `01`. Switched on again
+  about 50 seconds later, it announced `07 b7 52 64 08`. Byte 15 of the
+  answer to a status query sent by the vendor software just after was
+  `08`, and byte 14 too.
+- Other reports on the `0xFF00` collection came with it (verified as
+  received, meaning unknown): `07 43 01`, `07 45 64 64 64 64` and
+  `07 47 64 64 64 64` within a second after the switch-off; `07 80 03 02
+  01 00 00 01 01 04 01` and `07 b5 04 01 08` within a second after the
+  switch-on.
+- Whether out of range gives the same `01` is assumed, not observed.
+- Byte 14 of the answer reads `08` with the headset connected (verified);
+  another project reports `04` with the headset off (assumed, not
+  needed: byte 15 already tells).
 - What is reported once a battery is full on the cable (`04` by the source
-  above) and while the headset is switched off is unknown. To find out:
-  passive monitoring while doing so.
+  above) is unknown. To find out: passive monitoring while doing so.
 - The Nova Pro Wireless is said to report a level from 0 to 8 at the same
   place (assumed, from third-party projects), so nothing above is applied
   to that family.

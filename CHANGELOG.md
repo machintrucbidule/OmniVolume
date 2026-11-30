@@ -7,6 +7,12 @@ the version is below 1.0.0, a minor version may change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- While the headset is switched off, the tooltip and the menu say so
+  ("Base station connected", then "Headset switched off or out of range")
+  instead of leaving out the battery line.
+
 ## [0.2.2]
 
 ### Added
