@@ -184,8 +184,10 @@ gauge empties; it is green down to 80 %, then turns yellow and red by
 degrees. With the number inside, the whole battery takes that colour, deeper,
 and the digits are white. The level is also a line of the tooltip and of the menu, whatever the icon
 shows. While the headset charges from a cable, every style gets a lightning
-bolt in a column on its right, the level being drawn in the rest, and the
-tooltip and menu line add "charging"; the program icon is never changed.
+bolt in its top right corner and the tooltip and menu line add "charging";
+the program icon is never changed. Nothing changes size for the bolt and it
+never covers a digit: the numbers always leave it room and slide away from
+it while charging; the gauge stays in place, the bolt over its corner.
 Tests: `config::each_tray_icon_has_its_own_word_and_the_first_one_kept_its_meaning`,
 `config::what_is_written_is_read_back_the_same`,
 `protocol::a_plugged_in_cable_is_announced_as_charging`.

@@ -10,8 +10,13 @@ the version is below 1.0.0, a minor version may change behaviour.
 ### Added
 
 - While the headset charges from a cable, a battery icon gets a lightning
-  bolt on its right, and the tooltip and the menu say "charging". The
-  OmniVolume icon is left as it is.
+  bolt in its top right corner, and the tooltip and the menu say
+  "charging". The OmniVolume icon is left as it is.
+
+### Changed
+
+- The large number, and the number inside the gauge, are a little smaller,
+  to leave room for the lightning bolt without ever covering a digit.
 
 ## [0.2.1]
 
